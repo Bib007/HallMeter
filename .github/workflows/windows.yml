@@ -1,0 +1,81 @@
+name: Windows build and release
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt pyinstaller pillow
+      - name: Test
+        run: |
+          python -c "from Main import MainWindow"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -v
+      - name: Build icons
+        run: python build_icon.py
+      - name: Build portable Windows executable
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-binaries sounddevice --name HallMeter --icon assets/logo.ico --add-data "assets;assets" Main.py
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $version = python -c "from version import VERSION; print(VERSION)"
+          & $iscc "/DMyAppVersion=$version" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist/HallMeter.exe release/HallMeter.exe
+          Get-ChildItem release/*.exe | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } | Set-Content release/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HallMeter-Windows
+          path: release/*
+          if-no-files-found: error
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: HallMeter-Windows
+          path: release
+      - name: Publish new version (do not overwrite existing releases)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python -c 'from version import VERSION; print(VERSION)')
+          tag="v$version"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo 'Tag and version.py do not match'; exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag already published. Increase VERSION for a new release."
+            exit 0
+          fi
+          gh release create "$tag" release/HallMeter.exe release/HallMeter-Setup.exe release/SHA256SUMS.txt --title "HallMeter $version" --target "$GITHUB_SHA" --generate-notes
