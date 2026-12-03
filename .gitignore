@@ -1,0 +1,16 @@
+# Local configuration includes PINs and calibration. NEVER commit.
+settings.json
+**/settings.json
+settings.json.*
+.env
+*.log
+__pycache__/
+*.py[cod]
+.venv/
+build/
+dist/
+release/
+*.spec
+assets/logo.png
+assets/logo.ico
+.DS_Store
