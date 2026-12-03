@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
-from flask import Flask, jsonify, request, session, send_file
+from flask import Flask, jsonify, request, session, send_file, make_response
 from PyQt6.QtCore import Qt, QObject, QTimer, pyqtSignal, QRectF, QUrl
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QIcon, QDesktopServices
 from PyQt6.QtWidgets import (
@@ -30,11 +30,17 @@ from PyQt6.QtWidgets import (
 from audio_levels import LevelHistory, LevelProcessor, clamp, status_for, validate_calibration
 
 from version import VERSION
+from localization import read_language, translate, web_page
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "settings.json"
 ASSET_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets"
 RELEASES_URL = "https://github.com/Bib007/HallMeter/releases/latest"
+LANGUAGE = read_language(SETTINGS_FILE)
+
+def tr(text):
+    return translate(text, LANGUAGE)
+
 
 def app_icon():
     png = ASSET_DIR / "logo.png"
@@ -104,13 +110,13 @@ legend{padding:0 5px;color:#d3e7f5;font-weight:700}.sample{font-size:.81rem;colo
 <div class="row"><input type="number" min="0" max="100" id="marklevel" placeholder="Niveau 0–100" style="max-width:125px">
 <input id="markname" maxlength="40" placeholder="F.eks. Podium"></div><button onclick="addMarker()">Tilføj markør</button></div>
 <div class="card"><h2>Telefonkalibrering · 2 punkter</h2>
-<p class="info hint">Tal ca. 5 sekunder ved et lavere niveau. Aflæs telefonens dB og fang digitalniveauet lige bagefter. Gentag ved et klart højere niveau. Brug samme telefonplacering og mikrofontype.</p>
-<p><strong id="cal-state">Ikke kalibreret</strong></p>
-<fieldset><legend>1 · Lavere talevolumen</legend>
+<p class="info hint">Hold et stabilt lavere niveau i mindst 5 sekunder med tale, regnlyd eller pink noise. Aflæs telefonens dB og fang digitalniveauet. Gentag ved et tydeligt højere niveau. Behold samme placering af telefon, lydkilde og mikrofon.</p>
+<p><a style="color:#9eddeb" href="https://github.com/Bib007/HallMeter/blob/main/docs/calibration.da.md" target="_blank" rel="noopener noreferrer">Kalibreringsguide</a></p><p><strong id="cal-state">Ikke kalibreret</strong></p>
+<fieldset><legend>1 · Lavere lydniveau</legend>
 <label for="phone-low">Telefonens aflæsning (dB)</label><input id="phone-low" type="number" min="20" max="100" step="0.1" placeholder="F.eks. 55">
 <p><button onclick="captureSample('low')">Fang lyd fra de sidste 5 sek.</button></p>
 <p class="sample" id="sample-low">Intet lydniveau fanget</p></fieldset>
-<fieldset><legend>2 · Højere talevolumen</legend>
+<fieldset><legend>2 · Højere lydniveau</legend>
 <label for="phone-high">Telefonens aflæsning (dB)</label><input id="phone-high" type="number" min="20" max="100" step="0.1" placeholder="F.eks. 75">
 <p><button onclick="captureSample('high')">Fang lyd fra de sidste 5 sek.</button></p>
 <p class="sample" id="sample-high">Intet lydniveau fanget</p></fieldset>
@@ -367,7 +373,13 @@ def create_server(main):
 
     @app.route("/")
     def index():
-        return WEB_HTML
+        lang = request.args.get("lang") or request.cookies.get("hallmeter_language") or main.language
+        if lang not in ("da", "en"):
+            lang = main.language
+        response = make_response(web_page(WEB_HTML, lang))
+        response.set_cookie("hallmeter_language", lang, max_age=31536000, samesite="Lax", httponly=True)
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.route("/logo.svg")
     @app.route("/favicon.ico")
@@ -541,7 +553,7 @@ class MeterWidget(QWidget):
                   "high": QColor("#ff6c72"), "quiet": QColor("#9eabb9"),
                   "error": QColor("#ff9da3")}
         p.setPen(colors[category]); p.setFont(QFont("Segoe UI", 9 if compact else 12, QFont.Weight.Bold))
-        status = p.fontMetrics().elidedText(status, Qt.TextElideMode.ElideRight, max(0, w-6))
+        status = p.fontMetrics().elidedText(tr(status), Qt.TextElideMode.ElideRight, max(0, w-6))
         p.drawText(3, 4, w-6, 34, Qt.AlignmentFlag.AlignCenter, status)
         for start, end, color in ((0,self.lower,"#c08b25"),(self.lower,self.upper,"#168c61"),(self.upper,100,"#a53640")):
             top = y0 + barh*(1-end/100)
@@ -567,9 +579,9 @@ class MeterWidget(QWidget):
         p.setPen(colors[category]);p.setFont(QFont("Segoe UI",20,QFont.Weight.Bold))
         p.drawText(4,h-76,w-8,45,Qt.AlignmentFlag.AlignCenter,str(round(self.level)))
         p.setPen(QColor("#9eabb9"));p.setFont(QFont("Segoe UI",8))
-        label = "ca. dB · mobilkalibreret" if getattr(self, "calibrated", False) else "Relativt niveau · 0–100"
+        label = tr("ca. dB · mobilkalibreret") if getattr(self, "calibrated", False) else tr("Relativt niveau · 0–100")
         if compact:
-            label = "ca. dB" if self.calibrated else "0–100"
+            label = tr("ca. dB") if self.calibrated else "0–100"
         label = p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, max(0, w-8))
         p.drawText(4,h-31,w-8,22,Qt.AlignmentFlag.AlignCenter,label)
         p.end()
@@ -579,27 +591,27 @@ class SettingsDialog(QDialog):
     def __init__(self, main):
         super().__init__(main)
         self.main = main
-        self.setWindowTitle(f"HallMeter · Indstillinger · {VERSION}")
+        self.setWindowTitle(f"HallMeter · {tr('Indstillinger')} · {VERSION}")
         self.resize(550,730)
         self.setMinimumSize(470,540)
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.device = QComboBox()
         self.populate_devices()
-        form.addRow("Lydinput:",self.device)
-        self.autostart=QCheckBox("Start med Windows (skjult i systembakken)")
+        form.addRow(tr("Lydinput:"),self.device)
+        self.autostart=QCheckBox(tr("Start med Windows (skjult i systembakken)"))
         self.autostart.setChecked(is_autostart_enabled())
-        form.addRow("Autostart:",self.autostart)
+        form.addRow(tr("Autostart:"),self.autostart)
         self.gain = QDoubleSpinBox();self.gain.setRange(1,10000);self.gain.setDecimals(0)
-        self.gain.setValue(main.processor.gain);form.addRow("Reserve-gain (ældre metode):",self.gain)
+        self.gain.setValue(main.processor.gain);form.addRow(tr("Reserve-gain (ældre metode):"),self.gain)
         self.lower = QSpinBox();self.lower.setRange(1,98);self.lower.setValue(main.lower_limit)
         self.upper = QSpinBox();self.upper.setRange(2,99);self.upper.setValue(main.upper_limit)
-        form.addRow("For lavt under:",self.lower);form.addRow("For højt fra:",self.upper)
+        form.addRow(tr("For lavt under:"),self.lower);form.addRow(tr("For højt fra:"),self.upper)
         layout.addLayout(form)
-        hint = QLabel("Kalibrér med TO målepunkter på mobilens administratorvisning. Appen starter skjult, og webmåleren skal frigives manuelt efter opstart.")
+        hint = QLabel(tr("Kalibrér med TO målepunkter på mobilens administratorvisning. Appen starter skjult, og webmåleren skal frigives manuelt efter opstart."))
         hint.setWordWrap(True);layout.addWidget(hint)
-        layout.addWidget(QLabel("<b>Markører (ca.-mål for forskellige mikrofoner)</b>"))
-        self.table=QTableWidget(0,2);self.table.setHorizontalHeaderLabels(["Niveau","Navn"])
+        layout.addWidget(QLabel(tr("<b>Markører (ca.-mål for forskellige mikrofoner)</b>")))
+        self.table=QTableWidget(0,2);self.table.setHorizontalHeaderLabels([tr("Niveau"),tr("Navn")])
         self.table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
         for m in main.markers:
             row=self.table.rowCount();self.table.insertRow(row)
@@ -607,23 +619,23 @@ class SettingsDialog(QDialog):
             name=QTableWidgetItem(m["name"]);name.setData(Qt.ItemDataRole.UserRole,m["id"])
             self.table.setItem(row,1,name)
         layout.addWidget(self.table)
-        btnrow=QHBoxLayout();add=QPushButton("Tilføj markør");rem=QPushButton("Slet markeret")
+        btnrow=QHBoxLayout();add=QPushButton(tr("Tilføj markør"));rem=QPushButton(tr("Slet markeret"))
         add.clicked.connect(self.add_row);rem.clicked.connect(self.remove_row)
         btnrow.addWidget(add);btnrow.addWidget(rem);layout.addLayout(btnrow)
-        pinlabel=QLabel(f'<b>Webpanel:</b> http://{local_ip()}:5000  <b>Bruger-PIN:</b> {main.web_pin}  <b>Admin-PIN:</b> {main.admin_pin}')
+        pinlabel=QLabel(f'<b>{tr("Webpanel:")}</b> http://{local_ip()}:5000  <b>{tr("Bruger-PIN:")}</b> {main.web_pin}  <b>Admin-PIN:</b> {main.admin_pin}')
         pinlabel.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pinlabel.setWordWrap(True);layout.addWidget(pinlabel)
-        layout.addWidget(QLabel("Administrator kan kalibrere på mobilen og frigive visning. Bruger-PIN kan kun se måleren."))
-        self.publish=QCheckBox("Frigiv webmåleren til andre nu")
+        layout.addWidget(QLabel(tr("Administrator kan kalibrere på mobilen og frigive visning. Bruger-PIN kan kun se måleren.")))
+        self.publish=QCheckBox(tr("Frigiv webmåleren til andre nu"))
         self.publish.setChecked(main.public_view)
         layout.addWidget(self.publish)
-        layout.addWidget(QLabel("Kun på betroet lokalnet/VPN. PIN og session sendes ikke krypteret uden HTTPS."))
-        btns=QHBoxLayout();save=QPushButton("Gem indstillinger");close=QPushButton("Annuller")
+        layout.addWidget(QLabel(tr("Kun på betroet lokalnet/VPN. PIN og session sendes ikke krypteret uden HTTPS.")))
+        btns=QHBoxLayout();save=QPushButton(tr("Gem indstillinger"));close=QPushButton(tr("Annuller"))
         save.clicked.connect(self.save);close.clicked.connect(self.reject)
         btns.addWidget(save);btns.addWidget(close);layout.addLayout(btns)
 
     def populate_devices(self):
-        self.device.addItem("Vælg lydinput...",None)
+        self.device.addItem(tr("Vælg lydinput..."),None)
         try:
             for i,d in enumerate(sd.query_devices()):
                 if d.get("max_input_channels",0)>0:
@@ -636,7 +648,7 @@ class SettingsDialog(QDialog):
     def add_row(self):
         row=self.table.rowCount();self.table.insertRow(row)
         self.table.setItem(row,0,QTableWidgetItem("50"))
-        self.table.setItem(row,1,QTableWidgetItem("Ny markør"))
+        self.table.setItem(row,1,QTableWidgetItem(tr("Ny markør")))
 
     def remove_row(self):
         row=self.table.currentRow()
@@ -645,7 +657,7 @@ class SettingsDialog(QDialog):
     def save(self):
         lo,hi=self.lower.value(),self.upper.value()
         if lo>=hi:
-            QMessageBox.warning(self,"Ugyldige grænser","'For lavt' skal være under 'For højt'.")
+            QMessageBox.warning(self,tr("Ugyldige grænser"),tr("'For lavt' skal være under 'For højt'."))
             return
         markers=[]
         for row in range(self.table.rowCount()):
@@ -654,16 +666,16 @@ class SettingsDialog(QDialog):
                 level=int(val_item.text());name=name_item.text().strip()
                 if not 0<=level<=100 or not 1<=len(name)<=40:raise ValueError()
             except (ValueError,TypeError,AttributeError):
-                QMessageBox.warning(self,"Ugyldig markør",f"Tjek markøren på række {row+1}.")
+                QMessageBox.warning(self,tr("Ugyldig markør"),tr("Tjek markøren på række {row}.").format(row=row+1))
                 return
             uid=name_item.data(Qt.ItemDataRole.UserRole) or secrets.token_hex(4)
             markers.append({"id":str(uid),"level":level,"name":name})
         if len(markers)>40:
-            QMessageBox.warning(self,"For mange markører","Højst 40 markører.");return
+            QMessageBox.warning(self,tr("For mange markører"),tr("Højst 40 markører."));return
         try:
             set_autostart_enabled(self.autostart.isChecked())
         except OSError as exc:
-            QMessageBox.warning(self,"Autostart kunne ikke ændres",str(exc))
+            QMessageBox.warning(self,tr("Autostart kunne ikke ændres"),str(exc))
             return
         self.main.set_public_view(self.publish.isChecked())
         self.main.set_gain(self.gain.value())
@@ -680,6 +692,7 @@ class SettingsDialog(QDialog):
 class MainWindow(QWidget):
     def __init__(self):
         super().__init__()
+        self.language = LANGUAGE
         self.setWindowTitle("HallMeter")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True)
@@ -694,7 +707,7 @@ class MainWindow(QWidget):
         self.processor=LevelProcessor()
         self.history=LevelHistory(max_points=605)
         self.lower_limit=46;self.upper_limit=82
-        self.markers=normalize_markers([[60,"Podium"],[50,"Svar fra salen"]])
+        self.markers=normalize_markers([[60,tr("Podium")],[50,tr("Svar fra salen")]])
         self.current_device_index=None;self.current_device_name=""
         self.web_pin=secrets.token_hex(3).upper()
         self.admin_pin=secrets.token_hex(5).upper()
@@ -704,7 +717,7 @@ class MainWindow(QWidget):
         self.calibration_samples_lock=threading.Lock()
         self.last_sample_at=0.0
         self._exit_requested=False
-        self.audio_error_text="Intet lydinput valgt"
+        self.audio_error_text=tr("Intet lydinput valgt")
         self.connected=False;self.quiet=False;self.stream=None;self.stream_rate=44100
         self.bridge=Bridge();self.bridge.level_changed.connect(self.receive_level)
         self.bridge.audio_error.connect(self.receive_audio_error)
@@ -724,31 +737,33 @@ class MainWindow(QWidget):
         self.brand_label=QLabel("HallMeter");self.brand_label.setStyleSheet("font-weight:bold")
         self.brand_label.setMinimumWidth(0);self.brand_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         row.addWidget(self.brand_label,1)
-        self.menu_button=QToolButton();self.menu_button.setText("☰");self.menu_button.setToolTip("Menu · lås, indstillinger, skjul og afslut")
+        self.menu_button=QToolButton();self.menu_button.setText("☰");self.menu_button.setToolTip(tr("Menu · lås, indstillinger, skjul og afslut"))
         self.menu_button.setFixedSize(32,28)
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         controls=QMenu(self.menu_button)
-        self.lock_action=controls.addAction("Lås",self.toggle_lock)
-        self.top_action=controls.addAction("Altid øverst",self.toggle_on_top);self.top_action.setCheckable(True);self.top_action.setChecked(True)
-        self.hide_action=controls.addAction("Skjul",self.hide)
-        self.settings_action=controls.addAction("Indstillinger",self.open_settings)
-        controls.addAction("Kontrollér opdateringer",self.check_for_updates)
-        self.close_action=controls.addAction("Afslut helt",self.quit_app)
+        self.lock_action=controls.addAction(tr("Lås"),self.toggle_lock)
+        self.top_action=controls.addAction(tr("Altid øverst"),self.toggle_on_top);self.top_action.setCheckable(True);self.top_action.setChecked(True)
+        self.hide_action=controls.addAction(tr("Skjul"),self.hide)
+        self.settings_action=controls.addAction(tr("Indstillinger"),self.open_settings)
+        self.add_language_menu(controls)
+        controls.addAction(tr("Kontrollér opdateringer"),self.check_for_updates)
+        self.close_action=controls.addAction(tr("Afslut helt"),self.quit_app)
         self.menu_button.setMenu(controls);row.addWidget(self.menu_button)
         layout.addLayout(row)
         layout.addWidget(self.meter,1)
-        self.input_label=QLabel("Starter lydinput...");self.input_label.setWordWrap(True)
+        self.input_label=QLabel(tr("Starter lydinput..."));self.input_label.setWordWrap(True)
         self.input_label.setMinimumWidth(0);self.input_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         self.input_label.setStyleSheet("color:#a9bac6;font-size:10px")
         footer=QHBoxLayout();footer.setSpacing(2);footer.addWidget(self.input_label,1)
-        self.size_grip=QSizeGrip(self);self.size_grip.setFixedSize(14,14);self.size_grip.setToolTip("Træk for at ændre vinduets størrelse")
+        self.size_grip=QSizeGrip(self);self.size_grip.setFixedSize(14,14);self.size_grip.setToolTip(tr("Træk for at ændre vinduets størrelse"))
         footer.addWidget(self.size_grip,0,Qt.AlignmentFlag.AlignBottom);layout.addLayout(footer)
         self.tray=QSystemTrayIcon(self);self.tray.setToolTip("HallMeter")
-        menu=QMenu(self);menu.addAction("Vis måleren",self.showNormal)
-        menu.addAction("Indstillinger", self.open_settings)
-        menu.addAction("Kontrollér opdateringer",self.check_for_updates)
-        self.public_action=menu.addAction("Frigiv webvisning",self.toggle_public_view)
-        menu.addSeparator();menu.addAction("Afslut helt",self.quit_app)
+        menu=QMenu(self);menu.addAction(tr("Vis måleren"),self.showNormal)
+        menu.addAction(tr("Indstillinger"), self.open_settings)
+        self.add_language_menu(menu)
+        menu.addAction(tr("Kontrollér opdateringer"),self.check_for_updates)
+        self.public_action=menu.addAction(tr("Frigiv webvisning"),self.toggle_public_view)
+        menu.addSeparator();menu.addAction(tr("Afslut helt"),self.quit_app)
         self.tray.setContextMenu(menu)
         self.tray.setIcon(app_icon())
         self.tray.show()
@@ -782,8 +797,8 @@ class MainWindow(QWidget):
 
     def set_public_view(self, value):
         self.public_view=bool(value)
-        self.public_action.setText("Skjul webvisning" if self.public_view else "Frigiv webvisning")
-        self.input_label.setText("Webvisning frigivet" if self.public_view else "Webvisning skjult for brugere")
+        self.public_action.setText(tr("Skjul webvisning") if self.public_view else tr("Frigiv webvisning"))
+        self.input_label.setText(tr("Webvisning frigivet") if self.public_view else tr("Webvisning skjult for brugere"))
 
     def get_recent_input(self):
         if not self.connected:
@@ -806,7 +821,7 @@ class MainWindow(QWidget):
             self.save_settings()
             self.history=LevelHistory(max_points=605)
         except ValueError as exc:
-            self.input_label.setText("Kalibrering afvist: "+str(exc))
+            self.input_label.setText(tr("Kalibrering afvist: ")+tr(str(exc)))
 
     def resizeEvent(self,event):
         super().resizeEvent(event)
@@ -848,7 +863,7 @@ class MainWindow(QWidget):
 
     def toggle_lock(self):
         self.locked=not self.locked
-        self.lock_action.setText("Lås op" if self.locked else "Lås")
+        self.lock_action.setText(tr("Lås op") if self.locked else tr("Lås"))
         for action in (self.hide_action,self.settings_action,self.close_action):
             action.setEnabled(not self.locked)
 
@@ -875,13 +890,23 @@ class MainWindow(QWidget):
 
     def show_update_result(self,status,latest):
         if status=="available":
-            choice=QMessageBox.question(self,"HallMeter",f"En ny version ({latest}) er tilgængelig. Åbn downloadsiden?")
+            choice=QMessageBox.question(self,"HallMeter",tr("En ny version ({latest}) er tilgængelig. Åbn downloadsiden?").format(latest=latest))
             if choice==QMessageBox.StandardButton.Yes:
                 QDesktopServices.openUrl(QUrl(RELEASES_URL))
         elif status=="current":
-            QMessageBox.information(self,"HallMeter",f"Installeret version: {VERSION}. Seneste stabile version: {latest}.")
+            QMessageBox.information(self,"HallMeter",tr("Installeret version: {version}. Seneste stabile version: {latest}.").format(version=VERSION,latest=latest))
         else:
-            QMessageBox.warning(self,"HallMeter","Kunne ikke kontrollere opdateringer. Se GitHub Releases manuelt.")
+            QMessageBox.warning(self,"HallMeter",tr("Kunne ikke kontrollere opdateringer. Se GitHub Releases manuelt."))
+
+    def add_language_menu(self, menu):
+        submenu = menu.addMenu(tr("Sprog / Language"))
+        submenu.addAction("Dansk", lambda: self.choose_language("da"))
+        submenu.addAction("English", lambda: self.choose_language("en"))
+
+    def choose_language(self, language):
+        self.language = language
+        self.save_settings()
+        QMessageBox.information(self, "HallMeter", translate("Sprog gemt. Genstart HallMeter for at anvende det.", language))
 
     def open_settings(self):
         SettingsDialog(self).exec()
@@ -900,7 +925,7 @@ class MainWindow(QWidget):
             if 0<=default<len(devices) and devices[default]["max_input_channels"]>0:
                 return default
         except Exception as exc:
-            self.receive_audio_error(f"Kan ikke hente inputenheder: {exc}")
+            self.receive_audio_error(tr("Kan ikke hente inputenheder: {error}").format(error=exc))
         return None
 
     def start_audio_stream(self):
@@ -914,7 +939,7 @@ class MainWindow(QWidget):
         self.meter.level=0
         dev=self.select_device()
         if dev is None:
-            self.receive_audio_error("Ingen brugbar inputenhed. Vælg lydinput under Indstil.")
+            self.receive_audio_error(tr("Ingen brugbar inputenhed. Vælg lydinput under Indstil."))
             return
         self.current_device_index=dev
         try:
@@ -937,9 +962,9 @@ class MainWindow(QWidget):
                         except Exception:pass
                         self.stream=None
             if self.stream is None:
-                raise RuntimeError(last_error or "Input kunne ikke åbnes")
+                raise RuntimeError(last_error or tr("Input kunne ikke åbnes"))
             self.connected=True;self.meter.connected=True;self.audio_error_text=""
-            self.input_label.setText(f"Lydinput: {self.current_device_name} · {self.stream_rate} Hz")
+            self.input_label.setText(tr("Lydinput: {name} · {rate} Hz").format(name=self.current_device_name,rate=self.stream_rate))
             self.save_settings()
         except Exception as exc:
             self.receive_audio_error(f"Lydinput kunne ikke startes: {exc}")
@@ -951,7 +976,7 @@ class MainWindow(QWidget):
             value=self.processor.process(indata,self.stream_rate)
             self.bridge.level_changed.emit(value, self.processor.quiet)
         except Exception as exc:
-            self.bridge.audio_error.emit(f"Fejl under lydmåling: {exc}")
+            self.bridge.audio_error.emit(tr("Fejl under lydmåling: {error}").format(error=exc))
 
     def sample_history(self):
         self.history.add(self.meter.level if self.connected else None, self.quiet)
@@ -968,12 +993,12 @@ class MainWindow(QWidget):
 
     def receive_audio_warning(self,message):
         # Transient overflow: warn, but do not falsely claim the stream is closed.
-        self.input_label.setText(message)
+        self.input_label.setText(tr(message))
 
     def receive_audio_error(self,message):
         self.audio_error_text=message
         self.connected=False;self.meter.connected=False
-        self.input_label.setText(f"FEJL: {message}")
+        self.input_label.setText(tr("FEJL: {error}").format(error=tr(message)))
         self.meter.update()
 
     def set_gain(self,value):
@@ -1020,7 +1045,7 @@ class MainWindow(QWidget):
                 if data.get("two_point_calibration"):
                     self.processor.calibration=validate_calibration(data["two_point_calibration"])
             except (OSError,ValueError,TypeError,KeyError) as exc:
-                self.input_label.setText(f"Indstillinger kunne ikke læses: {exc}")
+                self.input_label.setText(tr("Indstillinger kunne ikke læses: {error}").format(error=exc))
         self.meter.lower=self.lower_limit;self.meter.upper=self.upper_limit
         self.meter.calibrated = self.processor.calibration is not None
         self.meter.markers=self.markers
@@ -1031,11 +1056,11 @@ class MainWindow(QWidget):
               "gain_factor":self.processor.gain,"device_index":self.current_device_index,
               "device_name":self.current_device_name,"markers":self.markers,"web_pin":self.web_pin,
               "admin_pin":self.admin_pin,"session_secret":self.session_secret,
-              "two_point_calibration":self.processor.calibration,"window_width":self.width()}
+              "two_point_calibration":self.processor.calibration,"window_width":self.width(),"language":self.language}
         try:
             SETTINGS_FILE.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
         except OSError as exc:
-            self.input_label.setText(f"Kan ikke gemme indstillinger: {exc}")
+            self.input_label.setText(tr("Kan ikke gemme indstillinger: {error}").format(error=exc))
 
     def closeEvent(self,event):
         if not self._exit_requested and self.tray.isSystemTrayAvailable():
@@ -1057,7 +1082,7 @@ if __name__=="__main__":
     application.setWindowIcon(app_icon())
     win=MainWindow()  # ÅBN IKKE vinduet ved start; kun ikonet ved uret
     if win.tray.isSystemTrayAvailable():
-        win.tray.showMessage("HallMeter", "Startet skjult. Højreklik på ikonet for at kalibrere og frigive visningen.", QSystemTrayIcon.MessageIcon.Information, 4500)
+        win.tray.showMessage("HallMeter", tr("Startet skjult. Højreklik på ikonet for at kalibrere og frigive visningen."), QSystemTrayIcon.MessageIcon.Information, 4500)
     else:
         win.show()  # fallback: ellers er programmet utilgængeligt
     sys.exit(application.exec())
