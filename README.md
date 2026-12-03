@@ -6,6 +6,21 @@
 
 HallMeter is a practical Windows sound-level indicator for meeting halls. It shows whether sound is too low, good or too high, with adjustable reference markers for sources such as lectern microphones and audience comments. It is not a certified sound pressure level meter.
 
+## Sound monitoring for Kingdom Halls and JW meetings
+
+HallMeter is an independent Windows audio/visual (AV) tool designed with Jehovah's Witnesses' congregation meetings in mind. It helps Kingdom Hall sound operators monitor microphone levels during public talks, audience comments and meeting media playback. A narrow, always-on-top meter can sit beside JW Library or Zoom, while the mobile web panel lets an AV coordinator check levels from a listening seat. HallMeter measures a selected audio input; it does not connect to JW Library, JW.org or Zoom accounts, and it does not replace the sound mixer or listening checks in the hall.
+
+### Related resources for Kingdom Hall AV teams
+
+- [JW.ORG](https://www.jw.org/) — official website of Jehovah's Witnesses.
+- [Congregation meetings](https://www.jw.org/en/jehovahs-witnesses/meetings/) — official information about meetings at Kingdom Halls.
+- [JW Library for Windows](https://www.jw.org/en/online-help/jw-library/windows/) — official help for the JW Library app.
+- [Install JW Library on Windows](https://www.jw.org/en/online-help/jw-library/windows/manually-install-windows/) — official manual installation guide.
+- [OnlyT](https://github.com/AntonyCorbett/OnlyT) — independent meeting timer for Kingdom Halls.
+- [Find other JW tools on GitHub](https://github.com/topics/jw) · [Jehovah's Witnesses projects](https://github.com/topics/jehovahs-witnesses) · [JW Library-related projects](https://github.com/topics/jw-library).
+
+HallMeter is independently developed. It is not official JW software and is not affiliated with or endorsed by JW.ORG, Jehovah's Witnesses or the other linked projects. The linked applications are not required dependencies or claimed integrations.
+
 ## Download
 
 [Latest Windows release](https://github.com/Bib007/HallMeter/releases/latest)

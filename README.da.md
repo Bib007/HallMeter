@@ -6,12 +6,27 @@
 
 HallMeter er en enkel lydniveauindikator til mødesale. Programmet viser, om lydniveauet er for lavt, passende eller for højt, med justerbare referencemarkører til f.eks. talerstol og kommentarer fra salen. Det er ikke en certificeret dB SPL-måler.
 
+## Lydmåler til rigssale og Jehovas Vidners møder
+
+HallMeter er et selvstændigt AV-værktøj til Windows, udviklet med Jehovas Vidners menighedsmøder i tankerne. Det hjælper lydteknikere i rigssalen med at holde et ensartet mikrofonniveau under offentlige foredrag, svar fra salen og afspilning af mødemedier. Den smalle lydindikator kan ligge oven på JW Library eller Zoom, mens den lydansvarlige kan følge niveauet fra en siddeplads via mobilen. HallMeter måler et valgt lydinput og forbindes ikke til konti i JW Library, JW.org eller Zoom. Det erstatter ikke mixerbetjening og lytning i salen.
+
+### Relaterede ressourcer til lyd- og videoafdelingen
+
+- [JW.ORG](https://www.jw.org/) — Jehovas Vidners officielle hjemmeside.
+- [Jehovas Vidners møder](https://www.jw.org/da/jehovas-vidner/m%C3%B8der/) — officiel information om møder i rigssalen.
+- [JW Library til Windows](https://www.jw.org/da/online-hj%C3%A6lp/jw-library/windows/) — officiel hjælp til JW Library.
+- [Manuel installation af JW Library](https://www.jw.org/da/online-hj%C3%A6lp/jw-library/windows/manuelt-installere-windows/) — officiel installationsvejledning.
+- [OnlyT](https://github.com/AntonyCorbett/OnlyT) — selvstændig mødetimer til rigssale.
+- [Andre JW-værktøjer på GitHub](https://github.com/topics/jw) · [Projekter til Jehovas Vidner](https://github.com/topics/jehovahs-witnesses) · [JW Library-relaterede projekter](https://github.com/topics/jw-library).
+
+HallMeter er selvstændigt udviklet. Det er ikke officiel JW-software og har ingen officiel tilknytning til eller godkendelse fra JW.ORG, Jehovas Vidner eller de øvrige nævnte projekter. De nævnte programmer er ikke nødvendige for HallMeter og er ikke direkte integrationer.
+
 ## Download
 
 [Seneste Windows-version](https://github.com/Bib007/HallMeter/releases/latest)
 
 - **HallMeter-Setup.exe**: installation pr. Windows-bruger med valgfri autostart og skrivebordsgenvej.
-- **HallMeter.exe**: portable udgave; læg den i en mappe med skriverettigheder. Indstillinger gemmes ved siden af programmet.
+- **HallMeter.exe**: transportabel udgave; læg den i en mappe med skriverettigheder. Indstillinger gemmes ved siden af programmet.
 
 Ingen Python-installation er nødvendig. EXE-filerne er ikke digitalt signeret.
 
