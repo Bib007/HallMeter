@@ -1,0 +1,46 @@
+# CSV multipoint calibration (test version)
+
+[Dansk](multipoint.da.md) · [Manual calibration](calibration.en.md)
+
+HallMeter compares raw PC dBFS readings with a phone's time series of acoustic dB readings. This is an approximate guide, not a certified sound pressure level meter.
+
+## Prepare
+
+- Use a phone app with time-series CSV export, e.g. [NoiseLedger](https://lapnito.cz/apps/noiseledger/) or [SoundMeter X](https://www.faberacoustical.com/apps/soundmeter/). Both advertise CSV export; their actual exported files still need compatibility testing.
+- Prefer one interval-level reading per second (one-second LAeq or Lp), with consistent weighting and response. Do not select cumulative Leq, min/max or a session summary.
+- Place the phone at a representative listening seat and leave it there. Position a PC/speaker playing steady rain sound or pink noise near the microphone. Keep levels comfortable and avoid feedback, clipping and dominating background noise.
+- The HallMeter audio input must follow the hall loudspeakers. Keep the master volume, routing and EQ fixed; vary the source volume and shared input controls that affect both the meter input and loudspeaker signal. A Zoom feed may not follow the hall master.
+
+## Record for 2–5 minutes
+
+1. Open **Multipoint calibration** from the HallMeter main or tray menu.
+2. Start recording on the phone and select **Start recording** in HallMeter shortly afterwards.
+3. Play the steady sound at five or more distinct comfortable levels, holding each for 10–15 seconds.
+4. Vary them in an irregular sequence: low, medium-high, medium, high, medium-low, high again. This helps alignment.
+5. Optionally repeat with different microphones, one at a time. A common fit may not cover very different gain relationships.
+6. Stop both measurements. Export the phone CSV and transfer it to the PC. You can save the PC level log for troubleshooting.
+
+HallMeter records one energy average per second, excludes clipped, missing and very weak digital readings, and stops automatically after 15 minutes. No audio recordings are saved.
+
+## Import and align
+
+Choose the CSV file and select the time and dB columns. Supported generic formats: comma, semicolon or tab-separated with a header row; elapsed seconds/milliseconds, Unix time, ISO date/time or HH:MM:SS. A separate date column can be selected. The file must contain timestamped sound levels, not raw audio.
+
+Example (illustrative data only; the actual file needs at least 30 rows and varied sound levels):
+
+```csv
+elapsed_seconds,LAeq
+0,54.1
+1,54.3
+2,54.0
+```
+
+Select **Calculate calibration**. HallMeter tests offsets within +/-120 seconds relative to the first valid reading in each series, matches whole seconds and fits stable readings. If alignment is ambiguous, disable automatic alignment and adjust the offset manually. A positive offset means the same event occurs later in the phone's relative timeline.
+
+## Review and apply
+
+The graph shows the phone (blue) and fitted HallMeter (green). Check transitions, the offset, stable pairs and mean absolute error. The algorithm requires sufficient overlap, at least 25 stable pairs and four input level bands; it rejects weak correlation, large residuals and ambiguous automatic alignment.
+
+When satisfied, select **Apply calibration** and confirm. The fitted straight line replaces the old calibration only after confirmation and is saved in the existing compatible format, not a separate fit for each microphone. Verify with fresh speech and a level not included in the test. Then adjust the reference markers as needed.
+
+The displayed error is measured on the calibration data itself, not an independent accuracy test. Phone calibration, room acoustics and routing limit accuracy. Manual two-point calibration remains available in the web panel.

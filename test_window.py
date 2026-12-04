@@ -36,6 +36,22 @@ class WindowTests(unittest.TestCase):
             finally:
                 window.history_timer.stop();window.tray.hide();window.hide();window.deleteLater()
 
+    def test_multipoint_dialog_constructs_in_both_languages(self):
+        from Main import app_icon
+        from multipoint_dialog import MultipointDialog
+        with patch.object(MainWindow,"load_settings"), patch.object(MainWindow,"start_audio_stream"), patch.object(MainWindow,"save_settings"), patch("Main.create_server"):
+            window=MainWindow()
+            try:
+                for lang in ("da","en"):
+                    dialog=MultipointDialog(window, app_icon(), lang)
+                    self.assertFalse(dialog.apply_button.isEnabled())
+                    self.assertTrue(dialog.auto.isChecked())
+                    dialog.plot.set_points([(0,50,51),(1,60,59),(2,55,55)])
+                    self.assertFalse(dialog.plot.grab().isNull())
+                    dialog.reject()
+            finally:
+                window.history_timer.stop();window.tray.hide();window.hide();window.deleteLater()
+
     def test_update_version_parser(self):
         self.assertGreater(stable_version("v1.0.10"),stable_version("1.0.2"))
         self.assertIsNone(stable_version("v1.0.0-beta.1"))

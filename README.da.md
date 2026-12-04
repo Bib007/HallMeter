@@ -1,6 +1,6 @@
 # HallMeter – dansk
 
-[English](README.md) · [Kalibreringsguide](docs/calibration.da.md) · [Udviklingsplan](ROADMAP.md#dansk)
+[English](README.md) · [Kalibreringsguide](docs/calibration.da.md) · [CSV-kalibrering (test)](docs/multipoint.da.md) · [Udviklingsplan](ROADMAP.md#dansk)
 
 <img src="assets/logo.svg" alt="HallMeter-logo" width="100">
 
@@ -43,6 +43,7 @@ Vælg **Sprog / Language** i menuen eller systembakken og genstart programmet. W
 ## Funktioner
 
 - Vejledende 0–100-skala eller cirka-dB efter kalibrering.
+- Eksperimentel flerpunktkalibrering via CSV: synkroniserede måleserier, kvalitetskontrol og sammenligningsgraf.
 - Livegraf med 2, 5 eller 10 minutters historik.
 - Mobilvisning, administratoradgang og login, der kan huskes i 30 dage.
 - Skjult opstart, autostart og mulighed for at frigive måleren efter kalibrering.
