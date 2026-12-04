@@ -474,12 +474,20 @@ def create_app(main):
             cal = validate_calibration(request.get_json(silent=True) or {})
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
-        main.bridge.calibration_requested.emit(cal)
+        with main.mobile_calibration.lock:
+            if main.mobile_calibration.started and not main.mobile_calibration.applied:
+                return jsonify(error="Afslut eller kassér flerpunktkalibreringen først."),409
+            main.mobile_calibration.invalidate()
+            main.bridge.calibration_requested.emit(cal)
         return jsonify(ok=True)
 
     @app.route("/api/calibration/reset", methods=["POST"])
     def calibration_reset():
-        main.bridge.calibration_requested.emit(None)
+        with main.mobile_calibration.lock:
+            if main.mobile_calibration.started and not main.mobile_calibration.applied:
+                return jsonify(error="Afslut eller kassér flerpunktkalibreringen først."),409
+            main.mobile_calibration.invalidate()
+            main.bridge.calibration_requested.emit(None)
         return jsonify(ok=True)
 
     @app.route("/api/publish", methods=["POST"])

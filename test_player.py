@@ -93,7 +93,7 @@ def register_player(app,main):
                 if role=="admin":
                     if action=="state" and request.method=="GET":return jsonify(p.current())
                     if action=="command" and request.method=="POST":return jsonify(p.command(request.get_json(silent=True) or {}))
-                if role=="player" and request.method=="POST":
+                if role=="player" and request.method=="POST" and action in ("arm","beat","disarm"):
                     owner=session.get("player_id")
                     data=request.get_json(silent=True) or {}
                     # A unique tab key prevents duplicate players with shared cookies.
@@ -114,7 +114,7 @@ PLAYER="""<!doctype html><html><head><title>HallMeter Player</title>"""+STYLE+r"
 <button id="arm">{{'Enable audio' if en else 'Aktivér afspiller'}}</button><button id="stop" class="stop">{{'Emergency stop' if en else 'Stop lyd straks'}}</button><p id="status">0%</p></section><button id="logout">{{'Sign out' if en else 'Log ud'}}</button>
 <script>
 const $=id=>document.getElementById(id);
-let ctx=null,source=null,gain=null,timer=null,armed=false,last=0;
+let ctx=null,source=null,gain=null,timer=null,armed=false,last=0,polling=false;
 const tab=Math.random().toString(36).slice(2)+Date.now().toString(36);
 async function api(action){const r=await fetch('/api/player/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'AudioMeter'},body:JSON.stringify({tab})});if(!r.ok)throw Error('Disconnected / not armed');return r.json()}
 function silence(){if(gain&&ctx){gain.gain.cancelScheduledValues(ctx.currentTime);gain.gain.setValueAtTime(0,ctx.currentTime)}}
@@ -131,7 +131,7 @@ async function arm(){
  for(let i=0;i<n;i++)a[i]*=.35/Math.max(peak,1);
  gain=ctx.createGain();gain.gain.value=0;gain.connect(ctx.destination);source=ctx.createBufferSource();source.buffer=buffer;source.loop=true;source.connect(gain);source.start();
  await api('arm');armed=true;last=performance.now();
- async function poll(){if(!armed)return;try{const r=await api('beat');if(!armed)return;last=performance.now();gain.gain.cancelScheduledValues(ctx.currentTime);gain.gain.setTargetAtTime(r.level/100,ctx.currentTime,.12);/* Audio-clock watchdog even if network/JS stalls. */gain.gain.setTargetAtTime(0,ctx.currentTime+2,.06);$('status').textContent=r.level+'%'}catch(e){stop()}}
+ async function poll(){if(!armed||polling)return;polling=true;try{const r=await api('beat');if(!armed)return;last=performance.now();gain.gain.cancelScheduledValues(ctx.currentTime);gain.gain.setTargetAtTime(r.level/100,ctx.currentTime,.12);/* Audio-clock watchdog even if network/JS stalls. */gain.gain.setTargetAtTime(0,ctx.currentTime+2,.06);$('status').textContent=r.level+'%'}catch(e){stop()}finally{polling=false}}
  timer=setInterval(()=>{if(performance.now()-last>2500)stop();else poll()},500);poll()
  }catch(e){stop();$('status').textContent=e.message}
 }

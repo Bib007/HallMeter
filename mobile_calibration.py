@@ -16,8 +16,11 @@ TEXT = {
     "PHONE_TOO_FEW": ("For få forskellige tidspunkter i CSV-filen.", "Too few distinct timestamps in the CSV."),
     "PHONE_INTERVAL": ("Telefonens måleinterval er over 10 sekunder. Vælg hyppigere eksport.", "Phone sample interval exceeds 10 seconds. Choose a faster export."),
     "conflict": ("En anden enhed har ændret sessionen. Den seneste status er hentet; prøv igen.", "Another device changed the session. Latest state loaded; try again."),
+    "discard": ("Kassér testdata", "Discard test data"),
+    "discard_confirm": ("Kassér denne målesession? Den gemte kalibrering bevares.", "Discard this measurement session? The saved calibration is retained."),
     "replace_file": ("Erstat den nuværende CSV-fil? PC-målingen bevares.", "Replace the current CSV file? PC measurements are retained."),
     "choose_mode": ("Hvad vil du bruge denne enhed til?", "How will you use this device?"),
+    "preview_rows": ("Eksempel fra filen (kontrollér kolonnerne)", "Sample from file (check columns)"),
     "rejected": ("frasorterede", "rejected"),
     "replace": ("Erstat den nuværende målesession og CSV? Dette sletter kun testdata, ikke gemt kalibrering.", "Replace the current session and CSV? This clears test data, not saved calibration."),
     "full_mode": ("Styr hele kalibreringen", "Full calibration controls"),
@@ -136,7 +139,7 @@ class MobileCalibration:
                     generation=self.generation, revision=self.revision, headers=self.headers,
                     result=dict(self.result, token=self.token) if self.result else None,
                     selection=self.selection, applied=self.applied, rejected=r.rejected if self.started else 0,
-                    file_name=self.name, row_count=len(self.rows),
+                    file_name=self.name, row_count=len(self.rows), sample_rows=[[(v[:120]) for v in row] for row in self.rows[:3]],
                     suggestion=suggest_columns(self.headers,self.rows) if self.rows else None)
     def require_stopped(self):
         self.check()
@@ -226,6 +229,9 @@ def register_mobile_calibration(app, main):
                     if not c.started:raise ValueError("record_first")
                     main.recorder.stop()
                     c.bump()
+                elif action=="discard":
+                    main.recorder.stop()
+                    c.clear()
                 elif action=="upload":
                     if c.rows and request.form.get("replace")!="yes":return fail("conflict",409)
                     f=request.files.get("file")
@@ -257,9 +263,9 @@ h1{font-size:23px;margin:12px 0;display:flex;align-items:center;gap:12px}h1 img{
 <div class="apps"><strong>Decibel X</strong><br><a href="https://apps.apple.com/dk/app/decibel-x-db-sound-level-meter/id448155923" target="_blank" rel="noopener">iPhone / App Store</a><a href="https://play.google.com/store/apps/details?id=com.skypaw.decibel" target="_blank" rel="noopener">Android / Google Play</a></div>
 <div class="apps"><strong>SoundMeter X</strong><br><a href="https://apps.apple.com/dk/app/soundmeter-x/id1348050232" target="_blank" rel="noopener">iPhone / App Store</a></div>
 <p class="muted">{{t.note}}</p><a href="https://github.com/Bib007/HallMeter/blob/main/docs/multipoint.{{language}}.md" target="_blank" rel="noopener">{{t.guide_link}}</a></details>
-<section id="recordsection"><h2>{{t.record}}</h2><p id="state" aria-live="polite"></p><progress id="progress" max="600" value="0"></progress><button id="start">{{t.start}}</button> <button class="secondary" id="stop" disabled>{{t.stop}}</button></section>
+<section id="recordsection"><h2>{{t.record}}</h2><p id="state" aria-live="polite"></p><progress id="progress" max="600" value="0"></progress><button id="start">{{t.start}}</button> <button class="secondary" id="stop" disabled>{{t.stop}}</button> <button class="secondary" id="discard" disabled>{{t.discard}}</button></section>
 <section><h2>{{t.upload}}</h2><input id="file" type="file" accept=".csv,.txt,text/csv,text/plain"><button id="send" disabled>{{t.send}}</button><p id="uploaded"></p>
-<div id="columns" hidden>
+<div id="columns" hidden><p>{{t.preview_rows}}</p><pre id="sample" style="overflow:auto;font-size:12px;white-space:pre"></pre>
 <label>{{t.time}}<select id="time"></select></label><label>{{t.date}}<select id="date"></select></label>
 <label>{{t.format}}<select id="format"><option value="seconds">{{t.seconds}}</option><option value="milliseconds">{{t.milliseconds}}</option><option value="datetime">{{t.datetime}}</option><option value="clock">{{t.clock}}</option></select></label>
 <label>{{t.level}}<select id="level"></select></label></div></section>
@@ -269,7 +275,7 @@ h1{font-size:23px;margin:12px 0;display:flex;align-items:center;gap:12px}h1 img{
 <script>
 const t={{t|tojson}}, $=id=>document.getElementById(id);
 let state=null,signature='',token=null,points=[],pending=false,sequence=0,seenRevision=null,refreshing=false;
-function mode(upload){sessionStorage.setItem("hmMode",upload?"upload":"full");$("comparesection").hidden=upload;$("start").hidden=upload;$("stop").hidden=upload;$("columns").hidden=upload||!state||!state.headers.length;}
+function mode(upload){sessionStorage.setItem("hmMode",upload?"upload":"full");$("comparesection").hidden=upload;$("start").hidden=upload;$("stop").hidden=upload;$("discard").hidden=upload;$("columns").hidden=upload||!state||!state.headers.length;}
 $("modefull").onclick=()=>mode(false);$("modeupload").onclick=()=>mode(true);
 function message(s){$('message').textContent=t[s]||s}
 async function api(action,data,form=false){
@@ -285,6 +291,7 @@ function update(s){
  state=s;const sig=s.generation+':'+s.file_name+':'+s.row_count+':'+JSON.stringify(s.headers);
  const changed=s.revision!==seenRevision;seenRevision=s.revision;
  if(sig!==signature){signature=sig;invalidate();$('columns').hidden=!s.headers.length;
+ $('sample').textContent=[s.headers,...(s.sample_rows||[])].map(row=>row.join(' | ')).join('\n');
  if(s.suggestion){options($('time'),s.headers);options($('level'),s.headers);options($('date'),s.headers,true);
  $('time').value=s.suggestion.time_col;$('level').value=s.suggestion.level_col;$('date').value=s.suggestion.date_col;$('format').value=s.suggestion.mode;}}
  if(changed&&s.selection){$('time').value=s.selection.time_col;$('date').value=s.selection.date_col;$('level').value=s.selection.level_col;$('format').value=s.selection.mode;$('auto').checked=s.selection.offset===null;$('offset').disabled=$('auto').checked;if(s.selection.offset!==null)$('offset').value=s.selection.offset;}
@@ -297,7 +304,7 @@ function update(s){
 }
 function buttons(){
  const ready=state&&state.started&&!state.active&&state.count>=0;
- $('start').disabled=pending||!state||state.active;$('stop').disabled=pending||!state||!state.active;
+ $('start').disabled=pending||!state||state.active;$('stop').disabled=pending||!state||!state.active;$('discard').disabled=pending||!state||!state.started;
  $('send').disabled=pending||!state||!state.started||!$('file').files.length;
  $('calculate').disabled=pending||!ready||!state.headers.length;$('apply').disabled=pending||!token;
 }
@@ -305,6 +312,7 @@ async function run(fn){if(pending)return;pending=true;sequence++;buttons();try{a
 async function refresh(){if(pending||refreshing)return;refreshing=true;const id=sequence;try{const s=await api('state');if(id===sequence&&!pending)update(s)}catch(e){if(id===sequence&&!pending){state=null;buttons();message(e.message)}}finally{refreshing=false}}
 $('start').onclick=()=>{if(state?.started&&!confirm(t.replace))return;run(async()=>{update(await api('start',{replace:!!state?.started}));$('file').value='';invalidate()})};
 $('stop').onclick=()=>run(async()=>update(await api('stop',{})));
+$('discard').onclick=()=>{if(confirm(t.discard_confirm))run(async()=>{update(await api('discard',{}));$('file').value='';invalidate()})};
 $('file').onchange=buttons;
 $('send').onclick=()=>{if(state?.row_count&&!confirm(t.replace_file))return;run(async()=>{const f=new FormData();f.append('file',$('file').files[0]);if(state?.row_count)f.append('replace','yes');invalidate();update(await api('upload',f,true))})};
 $('auto').onchange=()=>{$('offset').disabled=$('auto').checked;invalidate()};
