@@ -28,6 +28,14 @@ class MultipointTests(unittest.TestCase):
         result = fit_calibration(pc, phone, offset=7)
         self.assertTrue(result["acceptable"])
 
+    def test_sparse_phone_samples(self):
+        pc,phone=synthetic()
+        result=fit_calibration(pc,phone[::5],offset=7)
+        self.assertTrue(result["acceptable"])
+        self.assertGreaterEqual(result["stable_count"],12)
+        self.assertEqual(result["cadence"],5)
+        self.assertLess(result["mae"],0.4)
+
     def test_constant_signal_rejected(self):
         with self.assertRaises(ValueError):
             fit_calibration([(i,-35.) for i in range(100)], [(i,60.) for i in range(100)])

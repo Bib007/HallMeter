@@ -14,6 +14,10 @@
 
 Record up to ten minutes of raw PC levels and upload a phone CSV directly from the mobile admin panel. Automatic alignment, robust regression, quality checks and comparison preview are implemented in the v0.3.0 test branch. Actual phone export formats and meeting-hall measurements still need validation. [Guide](docs/multipoint.en.md).
 
+### In testing: shared calibration and remote player (v0.4.0)
+
+Shared PC/mobile calibration session, conflict protection, phone upload-only mode, sparse CSV alignment and a remotely controlled generated noise player with manual and automatic levels.
+
 ### Planned: phone-assisted automatic calibration
 
 **Status: planned / technical feasibility to be investigated; not implemented.**
@@ -40,6 +44,10 @@ No certified SPL accuracy or delivery date is promised.
 ### Under afprøvning: flerpunktkalibrering via CSV
 
 Optag op til ti minutter med rå PC-niveauer og upload telefonens CSV direkte fra mobilens adminpanel. Automatisk synkronisering, robust regression, kvalitetskontrol og sammenligningsgraf er implementeret i v0.3.0-testgrenen. Rigtige telefoneksporter og målinger i salen skal stadig afprøves. [Guide](docs/multipoint.da.md).
+
+### Under afprøvning: fælles kalibrering og afspiller (v0.4.0)
+
+Fælles PC/mobilsession, konfliktbeskyttelse, kun-upload fra mobilen, tilpasning til sjældnere CSV-målinger og fjernstyret genereret teststøj med manuelle og automatiske niveauer.
 
 ### Planlagt: automatisk kalibrering med mobilens mikrofon
 

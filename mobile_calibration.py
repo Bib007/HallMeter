@@ -9,6 +9,25 @@ from multipoint import MAX_SECONDS, read_csv_bytes, suggest_columns, phone_serie
 MAX_UPLOAD = 12_000_000
 
 TEXT = {
+    "TOO_FEW_ROWS": ("CSV indeholder færre end 12 gyldige målinger. Kontrollér tidsformat, dB-kolonne og at filen er en tidsserie.", "CSV has fewer than 12 valid readings. Check time format, dB column and that the file is a time series."),
+    "TOO_FEW_STABLE": ("Færre end 10 stabile par. Hold niveauet i 10–15 sekunder ad gangen.", "Fewer than ten stable pairs. Hold each level for 10–15 seconds."),
+    "LEVEL_COUNT": ("Færre end tre tydelige niveaubånd. Prøv flere lydniveauer.", "Fewer than three distinct level bands. Try more sound levels."),
+    "PC_TOO_FEW": ("For få gyldige PC-sekunder. Kontrollér input og clipping.", "Too few valid PC seconds. Check input and clipping."),
+    "PHONE_TOO_FEW": ("For få forskellige tidspunkter i CSV-filen.", "Too few distinct timestamps in the CSV."),
+    "PHONE_INTERVAL": ("Telefonens måleinterval er over 10 sekunder. Vælg hyppigere eksport.", "Phone sample interval exceeds 10 seconds. Choose a faster export."),
+    "conflict": ("En anden enhed har ændret sessionen. Den seneste status er hentet; prøv igen.", "Another device changed the session. Latest state loaded; try again."),
+    "discard": ("Kassér testdata", "Discard test data"),
+    "discard_confirm": ("Kassér denne målesession? Den gemte kalibrering bevares.", "Discard this measurement session? The saved calibration is retained."),
+    "replace_file": ("Erstat den nuværende CSV-fil? PC-målingen bevares.", "Replace the current CSV file? PC measurements are retained."),
+    "choose_mode": ("Hvad vil du bruge denne enhed til?", "How will you use this device?"),
+    "preview_rows": ("Eksempel fra filen (kontrollér kolonnerne)", "Sample from file (check columns)"),
+    "rejected": ("frasorterede", "rejected"),
+    "replace": ("Erstat den nuværende målesession og CSV? Dette sletter kun testdata, ikke gemt kalibrering.", "Replace the current session and CSV? This clears test data, not saved calibration."),
+    "full_mode": ("Styr hele kalibreringen", "Full calibration controls"),
+    "upload_mode": ("Kun upload fra telefon", "Phone upload only"),
+    "player": ("Afspiller / teststøj", "Player / test noise"),
+    "shared": ("Fælles session · PC og mobil", "Shared session · PC and phone"),
+    "saved": ("Kalibrering er godkendt.", "Calibration approved."),
     "title": ("Flerpunktkalibrering", "Multipoint calibration"),
     "back": ("Tilbage til måleren", "Back to meter"),
     "intro": ("Kalibrér fra mobilen. HallMeter måler på PC'en, også når du skifter til en anden app.", "Calibrate from your phone. HallMeter records on the PC even when you switch apps."),
@@ -64,6 +83,9 @@ class MobileCalibration:
         self.clear()
     def clear(self):
         self.generation = secrets.token_hex(12)
+        self.revision = secrets.token_hex(12)
+        self.selection = None
+        self.applied = False
         self.started = False
         self.device = None
         self.headers = []
@@ -88,6 +110,8 @@ class MobileCalibration:
             if self.started:
                 self.main.recorder.stop()
                 self.clear()
+    def bump(self):
+        self.revision = secrets.token_hex(12)
     def check(self):
         if self.desktop_open:
             raise ValueError("busy")
@@ -112,22 +136,31 @@ class MobileCalibration:
         return dict(active=self.started and r.active, started=self.started,
                     elapsed=r.elapsed() if self.started else 0,
                     count=len(r.snapshot()) if self.started else 0, maximum=MAX_SECONDS,
-                    generation=self.generation, headers=self.headers,
-                    file_name=self.name, row_count=len(self.rows),
+                    generation=self.generation, revision=self.revision, headers=self.headers,
+                    result=dict(self.result, token=self.token) if self.result else None,
+                    selection=self.selection, applied=self.applied, rejected=r.rejected if self.started else 0,
+                    file_name=self.name, row_count=len(self.rows), sample_rows=[[(v[:120]) for v in row] for row in self.rows[:3]],
                     suggestion=suggest_columns(self.headers,self.rows) if self.rows else None)
     def require_stopped(self):
         self.check()
-        if not self.started or self.main.recorder.active or len(self.main.recorder.snapshot())<30:
+        if not self.started or self.main.recorder.active:
             raise ValueError("record_first")
+        if len(self.main.recorder.snapshot())<20:raise ValueError("PC_TOO_FEW")
     def upload(self, raw, filename):
-        self.require_stopped()
+        self.check()
+        if not self.started:raise ValueError("record_first")
         headers, rows=read_csv_bytes(raw)
         self.headers,self.rows=headers,rows
         self.name=str(filename).replace("\\","/").rsplit("/",1)[-1][:160]
         self.result=self.token=None
+        self.selection=None
+        self.applied=False
+        self.bump()
     def analyze(self, data):
         self.require_stopped()
         self.result=self.token=None
+        self.applied=False
+        self.bump()
         if not self.rows:
             raise ValueError("file_first")
         mode=data.get("mode")
@@ -139,13 +172,16 @@ class MobileCalibration:
         series=phone_series(self.rows,data.get("time_col"),data.get("level_col"),mode,data.get("date_col",-1))
         self.result=fit_calibration(self.main.recorder.snapshot(),series,offset)
         self.token=secrets.token_hex(16)
-        return dict(self.result, token=self.token)
+        self.selection=dict(time_col=data.get("time_col"),level_col=data.get("level_col"),date_col=data.get("date_col",-1),mode=mode,offset=offset)
+        return dict(self.result, token=self.token, revision=self.revision)
     def apply(self, token):
         self.require_stopped()
         if not self.result or not self.result["acceptable"] or not isinstance(token,str) or token!=self.token:
             raise ValueError("stale")
         self.main.bridge.calibration_requested.emit(self.result["calibration"])
         self.token=None
+        self.applied=True
+        self.bump()
 
 def register_mobile_calibration(app, main):
     bp=Blueprint("mobile_calibration",__name__)
@@ -167,7 +203,7 @@ def register_mobile_calibration(app, main):
         language=lang()
         texts={k:v[language=="en"] for k,v in TEXT.items()}
         from multipoint_dialog import ERRORS
-        texts.update({k:v[language=="en"] for k,v in ERRORS.items()})
+        for k,v in ERRORS.items():texts.setdefault(k,v[language=="en"])
         return render_template_string(PAGE, t=texts, language=language)
     @bp.get("/api/multipoint/state")
     def state():
@@ -182,12 +218,22 @@ def register_mobile_calibration(app, main):
         try:
             with c.lock:
                 c.check()
+                # Optimistic concurrency across all browser clients, including uploads.
+                if request.headers.get("X-Calibration-Revision") != c.revision:
+                    return fail("conflict",409)
                 if action=="start":
+                    if c.started and not (request.get_json(silent=True) or {}).get("replace"):
+                        return fail("conflict",409)
                     c.start()
                 elif action=="stop":
                     if not c.started:raise ValueError("record_first")
                     main.recorder.stop()
+                    c.bump()
+                elif action=="discard":
+                    main.recorder.stop()
+                    c.clear()
                 elif action=="upload":
+                    if c.rows and request.form.get("replace")!="yes":return fail("conflict",409)
                     f=request.files.get("file")
                     if not f or not f.filename or not f.filename.lower().endswith((".csv",".txt")):
                         raise ValueError("missing")
@@ -211,28 +257,30 @@ PAGE = r"""<!doctype html>
 h1{font-size:23px;margin:12px 0;display:flex;align-items:center;gap:12px}h1 img{width:44px;height:44px}h2{font-size:18px;margin:0 0 12px}p,li{line-height:1.55;color:#b9c9d8}a{color:#8ed8ff}section,details{background:#172231;border:1px solid #2c4054;border-radius:12px;padding:15px;margin:14px 0}summary{font-weight:bold;cursor:pointer}button,input,select{font:inherit;max-width:100%;margin:5px 0;border-radius:7px;padding:10px;border:1px solid #405a70;color:#edf5ff;background:#101b28}button{background:#2dc79a;color:#08261f;font-weight:700;cursor:pointer}button.secondary{background:#263b50;color:#edf5ff}button:disabled{opacity:.45;cursor:default}label{display:block;color:#c4d2e0;margin:8px 0}select,input[type=file],input[type=number]{width:100%}input[type=checkbox]{width:auto}progress{width:100%;height:12px;accent-color:#2dc79a}canvas{width:100%;height:210px;background:#101b28;border-radius:8px}#message{white-space:pre-wrap;overflow-wrap:anywhere;min-height:22px}#report{white-space:pre-wrap;overflow-wrap:anywhere}.apps a{display:inline-block;margin:4px 8px 4px 0}.muted{font-size:.85rem}nav{display:flex;justify-content:space-between}
 </style></head><body>
 <nav><a href="/">{{t.back}}</a><span><a href="?lang=da">Dansk</a> · <a href="?lang=en">English</a></span></nav>
-<h1><img src="/logo.svg" alt="">HallMeter · {{t.title}}</h1><p>{{t.intro}}</p>
+<h1><img src="/logo.svg" alt="">HallMeter · {{t.title}}</h1><p>{{t.shared}} · {{t.intro}}</p><p>{{t.choose_mode}}</p><nav><button id="modefull" class="secondary">{{t.full_mode}}</button><button id="modeupload" class="secondary">{{t.upload_mode}}</button></nav><p><a href="/player/control">{{t.player}}</a></p>
 <details open><summary>{{t.guide}}</summary><p>{{t.steps}}</p>
 <div class="apps"><strong>NoiseLedger</strong><br><a href="https://apps.apple.com/dk/app/id6450401003" target="_blank" rel="noopener">iPhone / App Store</a><a href="https://play.google.com/store/apps/details?id=cz.lapnito.noiseledger" target="_blank" rel="noopener">Android / Google Play</a></div>
 <div class="apps"><strong>Decibel X</strong><br><a href="https://apps.apple.com/dk/app/decibel-x-db-sound-level-meter/id448155923" target="_blank" rel="noopener">iPhone / App Store</a><a href="https://play.google.com/store/apps/details?id=com.skypaw.decibel" target="_blank" rel="noopener">Android / Google Play</a></div>
 <div class="apps"><strong>SoundMeter X</strong><br><a href="https://apps.apple.com/dk/app/soundmeter-x/id1348050232" target="_blank" rel="noopener">iPhone / App Store</a></div>
-<p class="muted">{{t.note}}</p><a href="https://github.com/Bib007/HallMeter/blob/feature/multipoint-calibration/docs/multipoint.{{language}}.md" target="_blank" rel="noopener">{{t.guide_link}}</a></details>
-<section><h2>{{t.record}}</h2><p id="state" aria-live="polite"></p><progress id="progress" max="600" value="0"></progress><button id="start">{{t.start}}</button> <button class="secondary" id="stop" disabled>{{t.stop}}</button></section>
+<p class="muted">{{t.note}}</p><a href="https://github.com/Bib007/HallMeter/blob/main/docs/multipoint.{{language}}.md" target="_blank" rel="noopener">{{t.guide_link}}</a></details>
+<section id="recordsection"><h2>{{t.record}}</h2><p id="state" aria-live="polite"></p><progress id="progress" max="600" value="0"></progress><button id="start">{{t.start}}</button> <button class="secondary" id="stop" disabled>{{t.stop}}</button> <button class="secondary" id="discard" disabled>{{t.discard}}</button></section>
 <section><h2>{{t.upload}}</h2><input id="file" type="file" accept=".csv,.txt,text/csv,text/plain"><button id="send" disabled>{{t.send}}</button><p id="uploaded"></p>
-<div id="columns" hidden>
+<div id="columns" hidden><p>{{t.preview_rows}}</p><pre id="sample" style="overflow:auto;font-size:12px;white-space:pre"></pre>
 <label>{{t.time}}<select id="time"></select></label><label>{{t.date}}<select id="date"></select></label>
 <label>{{t.format}}<select id="format"><option value="seconds">{{t.seconds}}</option><option value="milliseconds">{{t.milliseconds}}</option><option value="datetime">{{t.datetime}}</option><option value="clock">{{t.clock}}</option></select></label>
 <label>{{t.level}}<select id="level"></select></label></div></section>
-<section><h2>{{t.compare}}</h2><label><input id="auto" type="checkbox" checked> {{t.automatic}}</label><label>{{t.offset}}<input id="offset" type="number" min="-300" max="300" step="1" value="0" disabled></label>
+<section id="comparesection"><h2>{{t.compare}}</h2><label><input id="auto" type="checkbox" checked> {{t.automatic}}</label><label>{{t.offset}}<input id="offset" type="number" min="-300" max="300" step="1" value="0" disabled></label>
 <button id="calculate" disabled>{{t.calculate}}</button><p id="report"></p><canvas id="graph" aria-label="{{t.legend}}"></canvas><p class="muted">{{t.legend}}</p><button id="apply" disabled>{{t.apply}}</button></section>
 <p id="message" role="status"></p><p class="muted">{{t.privacy}}</p>
 <script>
 const t={{t|tojson}}, $=id=>document.getElementById(id);
-let state=null,signature='',token=null,points=[],pending=false,sequence=0;
+let state=null,signature='',token=null,points=[],pending=false,sequence=0,seenRevision=null,refreshing=false;
+function mode(upload){sessionStorage.setItem("hmMode",upload?"upload":"full");$("comparesection").hidden=upload;$("start").hidden=upload;$("stop").hidden=upload;$("discard").hidden=upload;$("columns").hidden=upload||!state||!state.headers.length;}
+$("modefull").onclick=()=>mode(false);$("modeupload").onclick=()=>mode(true);
 function message(s){$('message').textContent=t[s]||s}
 async function api(action,data,form=false){
  const options=data===undefined?{}:{method:'POST',headers:{'X-Requested-With':'AudioMeter'},body:form?data:JSON.stringify(data)};
- if(data!==undefined&&!form)options.headers['Content-Type']='application/json';
+ if(data!==undefined){options.headers['X-Calibration-Revision']=state?.revision||'';if(!form)options.headers['Content-Type']='application/json';}
  const response=await fetch('/api/multipoint/'+action,options);
  if(response.status===401||response.status===403){location.href='/';throw Error('admin_required')}
  const json=await response.json();if(!response.ok)throw Error(json.error||'error');return json;
@@ -241,31 +289,38 @@ function invalidate(){token=null;points=[];$('report').textContent='';$('apply')
 function options(el,headers,optional=false){el.replaceChildren();if(optional)el.add(new Option(t.none,'-1'));headers.forEach((h,i)=>el.add(new Option(h,String(i))))}
 function update(s){
  state=s;const sig=s.generation+':'+s.file_name+':'+s.row_count+':'+JSON.stringify(s.headers);
+ const changed=s.revision!==seenRevision;seenRevision=s.revision;
  if(sig!==signature){signature=sig;invalidate();$('columns').hidden=!s.headers.length;
+ $('sample').textContent=[s.headers,...(s.sample_rows||[])].map(row=>row.join(' | ')).join('\n');
  if(s.suggestion){options($('time'),s.headers);options($('level'),s.headers);options($('date'),s.headers,true);
  $('time').value=s.suggestion.time_col;$('level').value=s.suggestion.level_col;$('date').value=s.suggestion.date_col;$('format').value=s.suggestion.mode;}}
- $('state').textContent=(s.active?t.active:t.idle)+' · '+s.elapsed+' / '+s.maximum+' s · '+s.count+' '+t.valid;
+ if(changed&&s.selection){$('time').value=s.selection.time_col;$('date').value=s.selection.date_col;$('level').value=s.selection.level_col;$('format').value=s.selection.mode;$('auto').checked=s.selection.offset===null;$('offset').disabled=$('auto').checked;if(s.selection.offset!==null)$('offset').value=s.selection.offset;}
+ if(changed){if(s.result)showResult(s.result,s.applied);else invalidate();}
+ mode(sessionStorage.getItem('hmMode')==='upload');
+ $('state').textContent=(s.active?t.active:t.idle)+' · '+s.elapsed+' / '+s.maximum+' s · '+s.count+' '+t.valid+' · '+(s.rejected||0)+' '+t.rejected;
  $('progress').max=s.maximum;$('progress').value=s.elapsed;
  $('uploaded').textContent=s.file_name?t.uploaded+': '+s.file_name+' ('+s.row_count+')':'';
  buttons();
 }
 function buttons(){
- const ready=state&&state.started&&!state.active&&state.count>=30;
- $('start').disabled=pending||!state||state.active;$('stop').disabled=pending||!state||!state.active;
- $('send').disabled=pending||!ready||!$('file').files.length;
+ const ready=state&&state.started&&!state.active&&state.count>=0;
+ $('start').disabled=pending||!state||state.active;$('stop').disabled=pending||!state||!state.active;$('discard').disabled=pending||!state||!state.started;
+ $('send').disabled=pending||!state||!state.started||!$('file').files.length;
  $('calculate').disabled=pending||!ready||!state.headers.length;$('apply').disabled=pending||!token;
 }
-async function run(fn){if(pending)return;pending=true;sequence++;buttons();try{await fn();message('')}catch(e){message(e.message)}finally{pending=false;buttons()}}
-async function refresh(){if(pending)return;const id=sequence;try{const s=await api('state');if(id===sequence&&!pending)update(s)}catch(e){if(id===sequence&&!pending){state=null;buttons();message(e.message)}}}
-$('start').onclick=()=>run(async()=>{update(await api('start',{}));$('file').value='';invalidate()});
+async function run(fn){if(pending)return;pending=true;sequence++;buttons();try{await fn();message('')}catch(e){message(e.message)}finally{pending=false;buttons();refresh()}}
+async function refresh(){if(pending||refreshing)return;refreshing=true;const id=sequence;try{const s=await api('state');if(id===sequence&&!pending)update(s)}catch(e){if(id===sequence&&!pending){state=null;buttons();message(e.message)}}finally{refreshing=false}}
+$('start').onclick=()=>{if(state?.started&&!confirm(t.replace))return;run(async()=>{update(await api('start',{replace:!!state?.started}));$('file').value='';invalidate()})};
 $('stop').onclick=()=>run(async()=>update(await api('stop',{})));
+$('discard').onclick=()=>{if(confirm(t.discard_confirm))run(async()=>{update(await api('discard',{}));$('file').value='';invalidate()})};
 $('file').onchange=buttons;
-$('send').onclick=()=>run(async()=>{const f=new FormData();f.append('file',$('file').files[0]);invalidate();update(await api('upload',f,true))});
+$('send').onclick=()=>{if(state?.row_count&&!confirm(t.replace_file))return;run(async()=>{const f=new FormData();f.append('file',$('file').files[0]);if(state?.row_count)f.append('replace','yes');invalidate();update(await api('upload',f,true))})};
 $('auto').onchange=()=>{$('offset').disabled=$('auto').checked;invalidate()};
 for(const id of ['time','date','format','level','offset'])$(id).onchange=invalidate;
 $('calculate').onclick=()=>run(async()=>{invalidate();const r=await api('analyze',{time_col:Number($('time').value),date_col:Number($('date').value),level_col:Number($('level').value),mode:$('format').value,offset:$('auto').checked?null:Number($('offset').value)});
- points=r.preview;token=r.acceptable?r.token:null;
- $('report').textContent=(r.acceptable?t.good:t.bad)+'\n'+t.stats+'\n'+r.stable_count+'/'+r.matched_count+' · '+r.bands+' · '+r.lag+' s · '+r.mae.toFixed(1)+' dB · r='+r.correlation.toFixed(2)+(r.ambiguous?'\n'+t.ambiguous:'');draw()});
+ state.revision=r.revision;seenRevision=r.revision;showResult(r,false)});
+function showResult(r,applied){points=r.preview;token=r.acceptable&&!applied?r.token:null;
+ $('report').textContent=(r.acceptable?t.good:t.bad)+'\n'+t.stats+'\n'+r.stable_count+'/'+r.matched_count+' · '+r.bands+' · '+r.lag+' s · '+r.mae.toFixed(1)+' dB · r='+r.correlation.toFixed(2)+(r.ambiguous?'\n'+t.ambiguous:'')+(applied?'\n'+t.saved:'')+'\nPC: '+r.pc_count+' · CSV: '+r.phone_count+' · '+r.cadence+' s';draw();buttons()}
 $('apply').onclick=()=>{if(token&&confirm(t.confirm))run(async()=>{update(await api('apply',{token}));token=null;$('report').textContent=t.applied;buttons()})};
 function draw(){const c=$('graph'),w=c.clientWidth,h=c.clientHeight,d=Math.min(devicePixelRatio||1,2);c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);if(!points.length||w<50)return;const first=points[0][0],last=points[points.length-1][0],lo=Math.max(0,Math.floor(Math.min(...points.flatMap(p=>p.slice(1)))/10)*10),hi=Math.max(lo+10,Math.ceil(Math.max(...points.flatMap(p=>p.slice(1)))/10)*10);const x=v=>35+(v-first)/Math.max(1,last-first)*(w-45),y=v=>8+(hi-v)/(hi-lo)*(h-32);
  g.font='11px system-ui';for(let v=lo;v<=hi;v+=10){g.strokeStyle='#2b4054';g.beginPath();g.moveTo(35,y(v));g.lineTo(w-10,y(v));g.stroke();g.fillStyle='#a5b7c8';g.fillText(v,4,y(v)+4)}
