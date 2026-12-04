@@ -58,13 +58,25 @@ class MultipointTests(unittest.TestCase):
 
     def test_recorder_filters_clipping(self):
         r = LevelRecorder()
-        with patch("multipoint.time.monotonic", side_effect=[100,100.1,100.6,101.2,101.7,102.2,102.7]), patch("multipoint.time.time",return_value=1000):
+        with patch("multipoint.time.monotonic", side_effect=[100,100.1,100.6,101.2,101.7,102.2,102.7,103.0]), patch("multipoint.time.time",return_value=1000):
             r.start()
             for peak in (.1,.1,1.,1.,.1,.1):
                 r.feed(-30,peak,.5)
             rows = r.stop()
         self.assertEqual([x[0] for x in rows],[1000.5,1002.5])
         self.assertAlmostEqual(rows[0][1],-30)
+        self.assertEqual(r.elapsed(),3)
+        self.assertFalse(r.active)
+
+    def test_recording_automatically_stops_at_ten_minutes(self):
+        r = LevelRecorder()
+        with patch("multipoint.time.monotonic", side_effect=[100,699.1,700.0]), patch("multipoint.time.time", return_value=1000):
+            r.start()
+            r.feed(-30,.1,.5)
+            r.feed(-30,.1,.5)
+        self.assertFalse(r.active)
+        self.assertEqual(r.elapsed(),600)
+        self.assertEqual(len(r.stop()),1)
 
 if __name__ == "__main__":
     unittest.main()
