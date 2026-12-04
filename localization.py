@@ -4,6 +4,9 @@ import re
 from pathlib import Path
 
 EN = {
+  "Flerpunktkalibrering": "Multipoint calibration",
+  "Optag i op til 10 minutter, upload telefonens CSV og sammenlign niveauerne direkte fra mobilen.": "Record for up to 10 minutes, upload the phone CSV and compare levels directly from your phone.",
+  "Åbn kalibreringsstudiet": "Open calibration studio",
   "Kalibreringsguide": "Calibration guide",
   "Vejledende lydniveau · ikke en rigtig dB-måler": "Indicative sound level · not a certified sound meter",
   "Adgang til lydmåleren": "Access the sound meter",

@@ -31,6 +31,9 @@ from audio_levels import LevelHistory, LevelProcessor, clamp, status_for, valida
 
 from version import VERSION
 from localization import read_language, translate, web_page
+from multipoint import LevelRecorder
+from multipoint_dialog import MultipointDialog
+from mobile_calibration import MobileCalibration, register_mobile_calibration
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "settings.json"
@@ -106,7 +109,7 @@ legend{padding:0 5px;color:#d3e7f5;font-weight:700}.sample{font-size:.81rem;colo
 <select id="history-range" aria-label="Grafens tidsinterval"><option value="2">Seneste 2 min.</option><option value="5">Seneste 5 min.</option><option value="10">Seneste 10 min.</option></select></div>
 <div class="graph-box"><canvas id="history-canvas" role="img" aria-label="Lydniveau på 0 til 100 over tid"></canvas></div>
 <p class="graph-help">Blå: målt niveau · grå: pause · stiplet: markører. Afbrudt lydinput giver hul i kurven.</p></div>
-<div id="admin-only"><div class="card"><h2>Markører</h2><div id="markers"></div>
+<div id="admin-only"><div class="card"><h2>Flerpunktkalibrering</h2><p>Optag i op til 10 minutter, upload telefonens CSV og sammenlign niveauerne direkte fra mobilen.</p><a style="display:block;padding:12px;background:#2dc79a;color:#08261f;border-radius:8px;font-weight:bold;text-decoration:none;text-align:center" href="/calibration/multipoint">Åbn kalibreringsstudiet</a></div><div class="card"><h2>Markører</h2><div id="markers"></div>
 <div class="row"><input type="number" min="0" max="100" id="marklevel" placeholder="Niveau 0–100" style="max-width:125px">
 <input id="markname" maxlength="40" placeholder="F.eks. Podium"></div><button onclick="addMarker()">Tilføj markør</button></div>
 <div class="card"><h2>Telefonkalibrering · 2 punkter</h2>
@@ -347,7 +350,7 @@ def normalize_markers(raw) -> list[dict]:
     return result[:40]
 
 
-def create_server(main):
+def create_app(main):
     app = Flask(__name__)
     app.secret_key = main.session_secret  # opbevares på pc, så login overlever genstart
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
@@ -359,13 +362,17 @@ def create_server(main):
 
     @app.before_request
     def check_access():
+        # Only the admin CSV route may read more than the normal JSON limit.
+        upload = request.path == "/api/multipoint/upload" and request.method == "POST"
+        request.max_content_length = 12_065_536 if upload else 4096
         if request.path in ("/", "/api/login", "/favicon.ico", "/logo.svg", "/logo.png"):
             return None
         role = session.get("role")
         if role not in ("admin", "viewer"):
             return jsonify(error="Web-PIN kræves"), 401
         if request.method == "POST":
-            if request.headers.get("X-Requested-With") != "AudioMeter" or not request.is_json:
+            correct_body = request.mimetype == "multipart/form-data" if upload else request.is_json
+            if request.headers.get("X-Requested-With") != "AudioMeter" or not correct_body:
                 return jsonify(error="Ugyldig forespørgsel"), 400
             if role != "admin" and request.path != "/api/logout":
                 return jsonify(error="Kun administrator må ændre indstillinger"), 403
@@ -521,7 +528,15 @@ def create_server(main):
         main.bridge.marker_requested.emit({"action": action, "id": uid, "level": level, "name": name})
         return jsonify(ok=True)
 
-    app.run(host="0.0.0.0", port=5000, use_reloader=False, threaded=True)
+    register_mobile_calibration(app, main)
+    @app.errorhandler(413)
+    def too_large(error):
+        return jsonify(error="CSV_TOO_LARGE"), 413
+    return app
+
+
+def create_server(main):
+    create_app(main).run(host="0.0.0.0", port=5000, use_reloader=False, threaded=True)
 
 
 class MeterWidget(QWidget):
@@ -592,9 +607,14 @@ class SettingsDialog(QDialog):
         super().__init__(main)
         self.main = main
         self.setWindowTitle(f"HallMeter · {tr('Indstillinger')} · {VERSION}")
+        self.setWindowIcon(app_icon())
         self.resize(550,730)
         self.setMinimumSize(470,540)
         layout = QVBoxLayout(self)
+        header=QHBoxLayout()
+        logo=QLabel();logo.setPixmap(app_icon().pixmap(44,44));header.addWidget(logo)
+        title=QLabel("HallMeter  ·  "+VERSION);title.setStyleSheet("font-size:20px;font-weight:700;color:#e8f4ff");header.addWidget(title,1)
+        layout.addLayout(header)
         form = QFormLayout()
         self.device = QComboBox()
         self.populate_devices()
@@ -610,6 +630,7 @@ class SettingsDialog(QDialog):
         layout.addLayout(form)
         hint = QLabel(tr("Kalibrér med TO målepunkter på mobilens administratorvisning. Appen starter skjult, og webmåleren skal frigives manuelt efter opstart."))
         hint.setWordWrap(True);layout.addWidget(hint)
+        layout.addWidget(QLabel("CSV: Flerpunktkalibrering findes i hovedmenuen." if LANGUAGE=="da" else "CSV: Multipoint calibration is available in the main menu."))
         layout.addWidget(QLabel(tr("<b>Markører (ca.-mål for forskellige mikrofoner)</b>")))
         self.table=QTableWidget(0,2);self.table.setHorizontalHeaderLabels([tr("Niveau"),tr("Navn")])
         self.table.horizontalHeader().setSectionResizeMode(1,QHeaderView.ResizeMode.Stretch)
@@ -696,7 +717,7 @@ class MainWindow(QWidget):
         self.setWindowTitle("HallMeter")
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint,True)
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint,True)
-        self.setStyleSheet("QWidget{background:#111820;color:#eaf1f7;} QPushButton{background:#263541;border:1px solid #465662;border-radius:5px;padding:6px;} QPushButton:hover{background:#364b58;}")
+        self.setStyleSheet("QWidget{background:#0d1520;color:#eaf1f7;font-family:Segoe UI;} QPushButton,QToolButton{background:#213449;border:1px solid #38526a;border-radius:7px;padding:6px;} QPushButton:hover,QToolButton:hover{background:#344f68;} QMenu{background:#182636;border:1px solid #3c5269;padding:5px;} QMenu::item{padding:7px 25px 7px 10px;border-radius:4px;} QMenu::item:selected{background:#28516a;} QMenu::item:disabled{color:#738596;} QComboBox,QSpinBox,QDoubleSpinBox,QTableWidget{background:#142232;color:#eaf1f7;border:1px solid #3a526a;border-radius:6px;padding:4px;} QHeaderView::section{background:#213449;color:#eaf1f7;padding:5px;border:none;}")
         self.resize(250,640);self.setMinimumWidth(100)
         self.setMouseTracking(True)
         self.setWindowIcon(app_icon())
@@ -705,6 +726,8 @@ class MainWindow(QWidget):
         self._resize_side=None
         self.locked=False
         self.processor=LevelProcessor()
+        self.recorder=LevelRecorder()
+        self.mobile_calibration=MobileCalibration(self)
         self.history=LevelHistory(max_points=605)
         self.lower_limit=46;self.upper_limit=82
         self.markers=normalize_markers([[60,tr("Podium")],[50,tr("Svar fra salen")]])
@@ -734,7 +757,7 @@ class MainWindow(QWidget):
         row=QHBoxLayout();row.setSpacing(4)
         logo=QLabel();logo.setPixmap(app_icon().pixmap(24,24));logo.setFixedSize(24,24)
         row.addWidget(logo)
-        self.brand_label=QLabel("HallMeter");self.brand_label.setStyleSheet("font-weight:bold")
+        self.brand_label=QLabel("HallMeter");self.brand_label.setStyleSheet("font-weight:700;font-size:15px;color:#e8f4ff")
         self.brand_label.setMinimumWidth(0);self.brand_label.setSizePolicy(QSizePolicy.Policy.Ignored,QSizePolicy.Policy.Preferred)
         row.addWidget(self.brand_label,1)
         self.menu_button=QToolButton();self.menu_button.setText("☰");self.menu_button.setToolTip(tr("Menu · lås, indstillinger, skjul og afslut"))
@@ -745,6 +768,7 @@ class MainWindow(QWidget):
         self.top_action=controls.addAction(tr("Altid øverst"),self.toggle_on_top);self.top_action.setCheckable(True);self.top_action.setChecked(True)
         self.hide_action=controls.addAction(tr("Skjul"),self.hide)
         self.settings_action=controls.addAction(tr("Indstillinger"),self.open_settings)
+        self.calibration_action=controls.addAction(app_icon(), "Multipoint calibration" if LANGUAGE=="en" else "Flerpunktkalibrering", self.open_multipoint)
         self.add_language_menu(controls)
         controls.addAction(tr("Kontrollér opdateringer"),self.check_for_updates)
         self.close_action=controls.addAction(tr("Afslut helt"),self.quit_app)
@@ -760,6 +784,7 @@ class MainWindow(QWidget):
         self.tray=QSystemTrayIcon(self);self.tray.setToolTip("HallMeter")
         menu=QMenu(self);menu.addAction(tr("Vis måleren"),self.showNormal)
         menu.addAction(tr("Indstillinger"), self.open_settings)
+        menu.addAction(app_icon(), "Multipoint calibration" if LANGUAGE=="en" else "Flerpunktkalibrering", self.open_multipoint)
         self.add_language_menu(menu)
         menu.addAction(tr("Kontrollér opdateringer"),self.check_for_updates)
         self.public_action=menu.addAction(tr("Frigiv webvisning"),self.toggle_public_view)
@@ -864,7 +889,7 @@ class MainWindow(QWidget):
     def toggle_lock(self):
         self.locked=not self.locked
         self.lock_action.setText(tr("Lås op") if self.locked else tr("Lås"))
-        for action in (self.hide_action,self.settings_action,self.close_action):
+        for action in (self.hide_action,self.settings_action,self.calibration_action,self.close_action):
             action.setEnabled(not self.locked)
 
     def toggle_on_top(self):
@@ -908,6 +933,15 @@ class MainWindow(QWidget):
         self.save_settings()
         QMessageBox.information(self, "HallMeter", translate("Sprog gemt. Genstart HallMeter for at anvende det.", language))
 
+    def open_multipoint(self):
+        if not self.mobile_calibration.begin_desktop():
+            QMessageBox.information(self,"HallMeter","Stop først målingen på mobilen." if LANGUAGE=="da" else "Stop the mobile recording first.")
+            return
+        try:
+            MultipointDialog(self, app_icon(), LANGUAGE).exec()
+        finally:
+            self.mobile_calibration.end_desktop()
+
     def open_settings(self):
         SettingsDialog(self).exec()
 
@@ -929,6 +963,7 @@ class MainWindow(QWidget):
         return None
 
     def start_audio_stream(self):
+        self.mobile_calibration.invalidate()
         if self.stream is not None:
             try:self.stream.stop();self.stream.close()
             except Exception:pass
@@ -974,6 +1009,9 @@ class MainWindow(QWidget):
             self.bridge.audio_warning.emit("Advarsel: kort lydudfald i input.")
         try:
             value=self.processor.process(indata,self.stream_rate)
+            if self.recorder.active:
+                peak=float(np.max(np.abs(indata))) if indata.size else 0.0
+                self.recorder.feed(self.processor.raw_dbfs, peak, frames/self.stream_rate, bool(status))
             self.bridge.level_changed.emit(value, self.processor.quiet)
         except Exception as exc:
             self.bridge.audio_error.emit(tr("Fejl under lydmåling: {error}").format(error=exc))
@@ -996,6 +1034,7 @@ class MainWindow(QWidget):
         self.input_label.setText(tr(message))
 
     def receive_audio_error(self,message):
+        self.mobile_calibration.invalidate()
         self.audio_error_text=message
         self.connected=False;self.meter.connected=False
         self.input_label.setText(tr("FEJL: {error}").format(error=tr(message)))

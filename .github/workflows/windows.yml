@@ -32,7 +32,7 @@ jobs:
       - name: Build icons
         run: python build_icon.py
       - name: Build portable Windows executable
-        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-binaries sounddevice --name HallMeter --icon assets/logo.ico --add-data "assets;assets" Main.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --windowed --collect-binaries sounddevice --name HallMeter --icon assets/logo.ico --version-file assets/version-info.txt --add-data "assets;assets" Main.py
       - name: Build installer
         shell: pwsh
         run: |
