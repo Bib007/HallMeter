@@ -12,7 +12,7 @@
 
 ### In testing: CSV multipoint calibration
 
-Record timestamped raw PC levels and import a phone's sound-level CSV. Automatic alignment, robust regression, quality checks and comparison preview are implemented in the v0.3.0 test branch. Actual phone export formats and meeting-hall measurements still need validation. [Guide](docs/multipoint.en.md).
+Record up to ten minutes of raw PC levels and upload a phone CSV directly from the mobile admin panel. Automatic alignment, robust regression, quality checks and comparison preview are implemented in the v0.3.0 test branch. Actual phone export formats and meeting-hall measurements still need validation. [Guide](docs/multipoint.en.md).
 
 ### Planned: phone-assisted automatic calibration
 
@@ -39,7 +39,7 @@ No certified SPL accuracy or delivery date is promised.
 
 ### Under afprøvning: flerpunktkalibrering via CSV
 
-Optag tidsstemplede rå PC-niveauer og importér telefonens måleserie. Automatisk synkronisering, robust regression, kvalitetskontrol og sammenligningsgraf er implementeret i v0.3.0-testgrenen. Rigtige telefoneksporter og målinger i salen skal stadig afprøves. [Guide](docs/multipoint.da.md).
+Optag op til ti minutter med rå PC-niveauer og upload telefonens CSV direkte fra mobilens adminpanel. Automatisk synkronisering, robust regression, kvalitetskontrol og sammenligningsgraf er implementeret i v0.3.0-testgrenen. Rigtige telefoneksporter og målinger i salen skal stadig afprøves. [Guide](docs/multipoint.da.md).
 
 ### Planlagt: automatisk kalibrering med mobilens mikrofon
 

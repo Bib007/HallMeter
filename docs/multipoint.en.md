@@ -6,25 +6,29 @@ HallMeter compares raw PC dBFS readings with a phone's time series of acoustic d
 
 ## Prepare
 
-- Use a phone app with time-series CSV export, e.g. [NoiseLedger](https://lapnito.cz/apps/noiseledger/) or [SoundMeter X](https://www.faberacoustical.com/apps/soundmeter/). Both advertise CSV export; their actual exported files still need compatibility testing.
+- **NoiseLedger**: [iPhone](https://apps.apple.com/dk/app/id6450401003) · [Android](https://play.google.com/store/apps/details?id=cz.lapnito.noiseledger).
+- **Decibel X**: [iPhone](https://apps.apple.com/dk/app/decibel-x-db-sound-level-meter/id448155923) · [Android](https://play.google.com/store/apps/details?id=com.skypaw.decibel).
+- **SoundMeter X**: [iPhone](https://apps.apple.com/dk/app/soundmeter-x/id1348050232).
+
+CSV export may require payment. Actual app-specific formats still need sample-file validation.
 - Prefer one interval-level reading per second (one-second LAeq or Lp), with consistent weighting and response. Do not select cumulative Leq, min/max or a session summary.
 - Place the phone at a representative listening seat and leave it there. Position a PC/speaker playing steady rain sound or pink noise near the microphone. Keep levels comfortable and avoid feedback, clipping and dominating background noise.
 - The HallMeter audio input must follow the hall loudspeakers. Keep the master volume, routing and EQ fixed; vary the source volume and shared input controls that affect both the meter input and loudspeaker signal. A Zoom feed may not follow the hall master.
 
-## Record for 2–5 minutes
+## Record for 2–10 minutes
 
-1. Open **Multipoint calibration** from the HallMeter main or tray menu.
-2. Start recording on the phone and select **Start recording** in HallMeter shortly afterwards.
+1. Sign in to the web panel with the admin PIN and select **Open calibration studio**, or open **Multipoint calibration** from the PC menu.
+2. Select **Start new recording** in HallMeter, then switch to the phone app and start within a few seconds. PC recording continues in the background.
 3. Play the steady sound at five or more distinct comfortable levels, holding each for 10–15 seconds.
 4. Vary them in an irregular sequence: low, medium-high, medium, high, medium-low, high again. This helps alignment.
 5. Optionally repeat with different microphones, one at a time. A common fit may not cover very different gain relationships.
-6. Stop both measurements. Export the phone CSV and transfer it to the PC. You can save the PC level log for troubleshooting.
+6. Stop both measurements. Export the CSV to Files/Downloads, return to the HallMeter mobile panel and select **Upload to PC**. The file is transferred directly over your LAN. You can save the PC level log for troubleshooting.
 
-HallMeter records one energy average per second, excludes clipped, missing and very weak digital readings, and stops automatically after 15 minutes. No audio recordings are saved.
+HallMeter records one energy average per second, excludes clipped, missing and very weak digital readings, and stops automatically after 10 minutes. No audio recordings are saved.
 
 ## Import and align
 
-Choose the CSV file and select the time and dB columns. Supported generic formats: comma, semicolon or tab-separated with a header row; elapsed seconds/milliseconds, Unix time, ISO date/time or HH:MM:SS. A separate date column can be selected. The file must contain timestamped sound levels, not raw audio.
+Upload the CSV in the mobile panel or choose it on the PC, then select the time and dB columns. Supported generic formats: comma, semicolon or tab-separated with a header row; elapsed seconds/milliseconds, Unix time, ISO date/time or HH:MM:SS. A separate date column can be selected. The file must contain timestamped sound levels, not raw audio.
 
 Example (illustrative data only; the actual file needs at least 30 rows and varied sound levels):
 

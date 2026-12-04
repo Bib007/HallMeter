@@ -6,25 +6,29 @@ HallMeter kan sammenligne rå digitale dBFS-målinger fra PC'en med løbende dB-
 
 ## Før målingen
 
-- Brug en telefonapp med eksport af en tidsserie, f.eks. [NoiseLedger](https://lapnito.cz/apps/noiseledger/) eller [SoundMeter X](https://www.faberacoustical.com/apps/soundmeter/). De tilbyder CSV-eksport, men de konkrete eksportformater skal stadig testes med rigtige filer.
+- **NoiseLedger**: [iPhone](https://apps.apple.com/dk/app/id6450401003) · [Android](https://play.google.com/store/apps/details?id=cz.lapnito.noiseledger).
+- **Decibel X**: [iPhone](https://apps.apple.com/dk/app/decibel-x-db-sound-level-meter/id448155923) · [Android](https://play.google.com/store/apps/details?id=com.skypaw.decibel).
+- **SoundMeter X**: [iPhone](https://apps.apple.com/dk/app/soundmeter-x/id1348050232).
+
+CSV-eksport kan kræve betaling. App-specifikke CSV-formater skal stadig testes med faktiske målefiler.
 - Vælg helst ét intervalniveau pr. sekund (fx LAeq pr. sekund eller Lp) og samme vægtning/responstid under hele testen. Brug ikke en kumulativ Leq, min/max eller en opsummering pr. session.
 - Placér telefonen ved en fast, repræsentativ siddeplads. Placér en PC eller højttaler med konstant regnlyd eller pink noise ved mikrofonen. Undgå unødig høj lyd, rundhyl, clipping og dominerende baggrundsstøj.
 - HallMeters lydinput skal følge salens højttalerniveau. Hold salens mastervolumen, routing og EQ faste; variér testlyden og kun kanalreguleringer, der påvirker både måleinput og højttalere. Zoom-feedet følger ikke nødvendigvis salens mastervolumen.
 
-## Mål i 2–5 minutter
+## Mål i 2–10 minutter
 
-1. Åbn **Flerpunktkalibrering** i HallMeters hovedmenu eller systembakke.
-2. Start målingen på telefonen og tryk **Start måling** i HallMeter inden for kort tid.
+1. Log ind på webpanelet med admin-PIN og vælg **Åbn kalibreringsstudiet**. Du kan også åbne **Flerpunktkalibrering** på PC'en.
+2. Tryk **Start ny måling** i HallMeter, skift til dB-appen og start målingen inden for få sekunder. PC'en logger videre, selvom browseren er i baggrunden.
 3. Afspil den konstante lyd. Brug mindst fem forskellige, behagelige niveauer. Hold hvert niveau i 10–15 sekunder.
 4. Skift mellem niveauerne i uregelmæssig rækkefølge: f.eks. lav, middelhøj, middel, høj, lavmiddel, høj igen. Dette gør synkroniseringen lettere.
 5. Gentag eventuelt med forskellige mikrofoner én ad gangen. Hvis signalvejene ikke har ens gain-forhold, kan en fælles kurve ikke passe alle mikrofoner.
-6. Stop begge målinger. Eksportér telefonens CSV, og overfør den til PC'en. Du kan også gemme PC-loggen som CSV til fejlsøgning.
+6. Stop begge målinger. Eksportér telefonens CSV til Filer/Downloads, vend tilbage til HallMeters mobilpanel, og vælg **Upload til PC**. Filen overføres direkte over lokalnettet. Du kan også gemme PC-loggen som CSV til fejlsøgning.
 
-HallMeter logger ét energi-gennemsnit pr. sekund, udelader overstyrede, manglende eller meget svage digitale målinger og stopper automatisk efter højst 15 minutter. Ingen lydoptagelser gemmes.
+HallMeter logger ét energi-gennemsnit pr. sekund, udelader overstyrede, manglende eller meget svage digitale målinger og stopper automatisk efter højst 10 minutter. Ingen lydoptagelser gemmes.
 
 ## Import og synkronisering
 
-Tryk **Vælg CSV-fil**. Vælg den rigtige tids- og dB-kolonne. Understøttede generiske formater: komma, semikolon eller tabulator, overskriftsrække, forløbne sekunder/millisekunder, Unix-tid, ISO-dato/klokkeslæt eller HH:MM:SS. Separat datokolonne kan vælges. Filen skal indeholde løbende dB-tal og tid, ikke rå lyd.
+Vælg CSV-filen og upload den i mobilpanelet, eller vælg den lokalt på PC'en. Vælg den rigtige tids- og dB-kolonne. Understøttede generiske formater: komma, semikolon eller tabulator, overskriftsrække, forløbne sekunder/millisekunder, Unix-tid, ISO-dato/klokkeslæt eller HH:MM:SS. Separat datokolonne kan vælges. Filen skal indeholde løbende dB-tal og tid, ikke rå lyd.
 
 Eksempel (fiktive målinger; den faktiske fil skal have mindst 30 rækker og et varieret lydniveau):
 

@@ -15,7 +15,7 @@ ERRORS = {
     "CSV_EMPTY": ("Ingen målinger i filen.", "No measurements in the file."),
     "CSV_COLUMNS": ("Vælg forskellige kolonner for tid, dato og niveau.", "Select distinct time, date and level columns."),
     "CSV_TIME": ("Tidsformatet kunne ikke læses.", "Could not read the timestamp format."),
-    "TOO_FEW_ROWS": ("Mindst 30 gyldige målinger kræves. Optag helst 2–5 minutter.", "At least 30 valid readings are required. Record for 2–5 minutes."),
+    "TOO_FEW_ROWS": ("Mindst 30 gyldige målinger kræves. Optag helst 2–10 minutter.", "At least 30 valid readings are required. Record for 2–10 minutes."),
     "NO_OVERLAP": ("Målingerne overlapper ikke tilstrækkeligt. Tjek tidsformatet, eller justér forskydningen.", "Insufficient overlap. Check the time format or adjust the offset."),
     "TOO_FEW_STABLE": ("For få stabile målepunkter. Hold hvert niveau i 10–15 sekunder.", "Too few stable samples. Hold each level for 10–15 seconds."),
     "LEVEL_SPAN": ("For lille niveauændring. Brug et større, behageligt lydspænd.", "Insufficient level range. Use a wider, comfortable sound range."),
@@ -265,7 +265,7 @@ class MultipointDialog(QDialog):
         if answer==QMessageBox.StandardButton.Yes:
             self.main.set_calibration(self.fit_result["calibration"]);self.accept()
     def open_guide(self):
-        url="https://github.com/Bib007/HallMeter/blob/main/docs/multipoint."+("en" if self.language=="en" else "da")+".md"
+        url="https://github.com/Bib007/HallMeter/blob/feature/multipoint-calibration/docs/multipoint."+("en" if self.language=="en" else "da")+".md"
         QDesktopServices.openUrl(QUrl(url))
     def cleanup(self,*args):
         self.timer.stop()

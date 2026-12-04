@@ -33,6 +33,7 @@ from version import VERSION
 from localization import read_language, translate, web_page
 from multipoint import LevelRecorder
 from multipoint_dialog import MultipointDialog
+from mobile_calibration import MobileCalibration, register_mobile_calibration
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "settings.json"
@@ -108,7 +109,7 @@ legend{padding:0 5px;color:#d3e7f5;font-weight:700}.sample{font-size:.81rem;colo
 <select id="history-range" aria-label="Grafens tidsinterval"><option value="2">Seneste 2 min.</option><option value="5">Seneste 5 min.</option><option value="10">Seneste 10 min.</option></select></div>
 <div class="graph-box"><canvas id="history-canvas" role="img" aria-label="Lydniveau på 0 til 100 over tid"></canvas></div>
 <p class="graph-help">Blå: målt niveau · grå: pause · stiplet: markører. Afbrudt lydinput giver hul i kurven.</p></div>
-<div id="admin-only"><div class="card"><h2>Markører</h2><div id="markers"></div>
+<div id="admin-only"><div class="card"><h2>Flerpunktkalibrering</h2><p>Optag i op til 10 minutter, upload telefonens CSV og sammenlign niveauerne direkte fra mobilen.</p><a style="display:block;padding:12px;background:#2dc79a;color:#08261f;border-radius:8px;font-weight:bold;text-decoration:none;text-align:center" href="/calibration/multipoint">Åbn kalibreringsstudiet</a></div><div class="card"><h2>Markører</h2><div id="markers"></div>
 <div class="row"><input type="number" min="0" max="100" id="marklevel" placeholder="Niveau 0–100" style="max-width:125px">
 <input id="markname" maxlength="40" placeholder="F.eks. Podium"></div><button onclick="addMarker()">Tilføj markør</button></div>
 <div class="card"><h2>Telefonkalibrering · 2 punkter</h2>
@@ -349,7 +350,7 @@ def normalize_markers(raw) -> list[dict]:
     return result[:40]
 
 
-def create_server(main):
+def create_app(main):
     app = Flask(__name__)
     app.secret_key = main.session_secret  # opbevares på pc, så login overlever genstart
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
@@ -361,13 +362,17 @@ def create_server(main):
 
     @app.before_request
     def check_access():
+        # Only the admin CSV route may read more than the normal JSON limit.
+        upload = request.path == "/api/multipoint/upload" and request.method == "POST"
+        request.max_content_length = 12_065_536 if upload else 4096
         if request.path in ("/", "/api/login", "/favicon.ico", "/logo.svg", "/logo.png"):
             return None
         role = session.get("role")
         if role not in ("admin", "viewer"):
             return jsonify(error="Web-PIN kræves"), 401
         if request.method == "POST":
-            if request.headers.get("X-Requested-With") != "AudioMeter" or not request.is_json:
+            correct_body = request.mimetype == "multipart/form-data" if upload else request.is_json
+            if request.headers.get("X-Requested-With") != "AudioMeter" or not correct_body:
                 return jsonify(error="Ugyldig forespørgsel"), 400
             if role != "admin" and request.path != "/api/logout":
                 return jsonify(error="Kun administrator må ændre indstillinger"), 403
@@ -523,7 +528,15 @@ def create_server(main):
         main.bridge.marker_requested.emit({"action": action, "id": uid, "level": level, "name": name})
         return jsonify(ok=True)
 
-    app.run(host="0.0.0.0", port=5000, use_reloader=False, threaded=True)
+    register_mobile_calibration(app, main)
+    @app.errorhandler(413)
+    def too_large(error):
+        return jsonify(error="CSV_TOO_LARGE"), 413
+    return app
+
+
+def create_server(main):
+    create_app(main).run(host="0.0.0.0", port=5000, use_reloader=False, threaded=True)
 
 
 class MeterWidget(QWidget):
@@ -714,6 +727,7 @@ class MainWindow(QWidget):
         self.locked=False
         self.processor=LevelProcessor()
         self.recorder=LevelRecorder()
+        self.mobile_calibration=MobileCalibration(self)
         self.history=LevelHistory(max_points=605)
         self.lower_limit=46;self.upper_limit=82
         self.markers=normalize_markers([[60,tr("Podium")],[50,tr("Svar fra salen")]])
@@ -920,7 +934,13 @@ class MainWindow(QWidget):
         QMessageBox.information(self, "HallMeter", translate("Sprog gemt. Genstart HallMeter for at anvende det.", language))
 
     def open_multipoint(self):
-        MultipointDialog(self, app_icon(), LANGUAGE).exec()
+        if not self.mobile_calibration.begin_desktop():
+            QMessageBox.information(self,"HallMeter","Stop først målingen på mobilen." if LANGUAGE=="da" else "Stop the mobile recording first.")
+            return
+        try:
+            MultipointDialog(self, app_icon(), LANGUAGE).exec()
+        finally:
+            self.mobile_calibration.end_desktop()
 
     def open_settings(self):
         SettingsDialog(self).exec()
@@ -943,6 +963,7 @@ class MainWindow(QWidget):
         return None
 
     def start_audio_stream(self):
+        self.mobile_calibration.invalidate()
         if self.stream is not None:
             try:self.stream.stop();self.stream.close()
             except Exception:pass
@@ -1013,6 +1034,7 @@ class MainWindow(QWidget):
         self.input_label.setText(tr(message))
 
     def receive_audio_error(self,message):
+        self.mobile_calibration.invalidate()
         self.audio_error_text=message
         self.connected=False;self.meter.connected=False
         self.input_label.setText(tr("FEJL: {error}").format(error=tr(message)))

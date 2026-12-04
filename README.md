@@ -43,7 +43,7 @@ Select **Language / Sprog** from the desktop or tray menu and restart HallMeter.
 ## Features
 
 - Relative 0–100 level or approximate dB after calibration.
-- Experimental multipoint CSV calibration: synchronized level series, quality checks and comparison graph.
+- Experimental multipoint CSV calibration: up to ten minutes, mobile admin recording, direct CSV upload, synchronized series and comparison graph.
 - Rolling 2, 5 or 10-minute graph.
 - Mobile viewer and administrator access with optional 30-day remembered login.
 - Hidden startup, Windows autostart and manual publishing after calibration.

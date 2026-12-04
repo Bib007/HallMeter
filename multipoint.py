@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 from audio_levels import validate_calibration
 
-MAX_SECONDS = 900
+MAX_SECONDS = 600
 MAX_ROWS = 100000
 
 class LevelRecorder:
@@ -23,6 +23,7 @@ class LevelRecorder:
         self.active = False
         self.started = 0.0
         self.epoch = 0.0
+        self.finished_elapsed = 0
         self.rows = []
         self.bucket = None
         self.energy = self.duration = 0.0
@@ -31,6 +32,7 @@ class LevelRecorder:
     def start(self):
         with self.lock:
             self.started = time.monotonic()
+            self.finished_elapsed = 0
             self.epoch = time.time()
             self.rows = []
             self.bucket = None
@@ -57,6 +59,7 @@ class LevelRecorder:
                 self._flush()
                 self.bucket = None
                 self.active = False
+                self.finished_elapsed = MAX_SECONDS
                 return
             if index != self.bucket:
                 self._flush()
@@ -71,6 +74,7 @@ class LevelRecorder:
     def stop(self):
         with self.lock:
             if self.active:
+                self.finished_elapsed = self.elapsed()
                 self._flush()
             self.bucket = None
             self.active = False
@@ -81,7 +85,7 @@ class LevelRecorder:
             return list(self.rows)
 
     def elapsed(self):
-        return min(MAX_SECONDS, max(0, int(time.monotonic() - self.started))) if self.started else 0
+        return min(MAX_SECONDS, max(0, int(time.monotonic() - self.started))) if self.active else self.finished_elapsed
 
 
 def read_csv(path):
@@ -89,21 +93,43 @@ def read_csv(path):
     path = Path(path)
     if path.stat().st_size > 12_000_000:
         raise ValueError("CSV_TOO_LARGE")
-    raw = path.read_bytes()
+    return read_csv_bytes(path.read_bytes())
+
+
+def read_csv_bytes(raw):
+    """Read an uploaded level CSV without storing it on disk."""
+    if len(raw) > 12_000_000:
+        raise ValueError("CSV_TOO_LARGE")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "cp1252")
-    try:
-        dialect = csv.Sniffer().sniff(text[:8192], delimiters=",;\t")
-        reader = csv.reader(io.StringIO(text), dialect)
-    except csv.Error:
-        first = text.splitlines()[0] if text.strip() else ""
-        delimiter = max((",", ";", "\t"), key=first.count)
-        reader = csv.reader(io.StringIO(text), delimiter=delimiter)
-    header = next(reader, [])
-    header = [x.strip() for x in header]
-    if len(header) < 2:
+    lines = text.splitlines()
+    def header_score(row):
+        h = [x.strip().lower() for x in row]
+        time = any(any(k in x for k in ("time", "elapsed", "timestamp", "second", "tid", "date")) for x in h)
+        level = any(any(k in x for k in ("db", "spl", "level", "laeq", "lc eq", "lp", "leq")) for x in h)
+        return int(time and level)
+    chosen = None
+    for i, line in enumerate(lines[:60]):
+        for sep in (",", ";", "\t"):
+            row = next(csv.reader([line], delimiter=sep), [])
+            if len(row) >= 2 and header_score(row):
+                chosen = (i, sep)
+                break
+        if chosen:
+            break
+    if chosen:
+        index, delimiter = chosen
+    else:
+        index = 0
+        try:
+            delimiter = csv.Sniffer().sniff(text[:8192], delimiters=",;\t").delimiter
+        except csv.Error:
+            delimiter = max((",", ";", "\t"), key=(lines[0] if lines else "").count)
+    reader = csv.reader(io.StringIO("\n".join(lines[index:])), delimiter=delimiter)
+    header = [x.strip() for x in next(reader, [])]
+    if not 2 <= len(header) <= 128:
         raise ValueError("CSV_HEADER")
     rows = []
     for row in reader:
@@ -140,6 +166,8 @@ def timestamp(value, mode):
             raise ValueError("CSV_TIME")
     if mode == "clock":
         parts = value.replace(",", ".").split(":")
+        if len(parts) == 2:
+            parts.insert(0,"0")
         if len(parts) != 3:
             raise ValueError("CSV_TIME")
         h, m, s = map(float, parts)
@@ -150,7 +178,7 @@ def timestamp(value, mode):
 
 
 def phone_series(rows, time_col, level_col, mode, date_col=-1):
-    if time_col == level_col or date_col in (time_col, level_col):
+    if not rows or not all(isinstance(i,int) for i in (time_col,level_col,date_col)) or not (0 <= time_col < len(rows[0]) and 0 <= level_col < len(rows[0]) and -1 <= date_col < len(rows[0])) or time_col == level_col or date_col in (time_col, level_col):
         raise ValueError("CSV_COLUMNS")
     result = []
     last = None
@@ -276,3 +304,33 @@ def fit_calibration(pc_rows, phone_rows, offset=None):
         "span": high-low,
         "preview": [(t, float(phone[t+lag]), float(slope*pc[t]+intercept)) for t in times],
     }
+
+
+def suggest_columns(headers, rows):
+    """Offer editable guesses; the operator must confirm the interval dB column."""
+    lower = [h.lower() for h in headers]
+    ti = next((i for i,h in enumerate(lower) if "timestamp" in h or "elapsed" in h),
+              next((i for i,h in enumerate(lower) if "time" in h or "tid" in h or "second" in h),0))
+    def score(i):
+        h=lower[i]
+        if i==ti or any(k in h for k in ("min","max","cumulative","peak","dose","average","avg")):
+            return -100
+        return 3*int("laeq" in h or "lp" in h or "spl" in h)+2*int("db" in h)+int("level" in h)
+    li=max((i for i in range(len(headers)) if i!=ti),key=score)
+    sample=rows[0][ti].strip()
+    di=next((i for i,h in enumerate(lower) if i!=ti and h in ("date","dato")),-1)
+    mode="seconds"
+    if di>=0 and ":" in sample:
+        mode="datetime"
+    else:
+        di=-1
+        if "ms" in lower[ti] or "millisecond" in lower[ti]:
+            mode="milliseconds"
+        elif ":" in sample:
+            mode="datetime" if ("-" in sample or "/" in sample or " " in sample) else "clock"
+        else:
+            try:
+                if number(sample)>1e11:mode="milliseconds"
+            except ValueError:
+                pass
+    return dict(time_col=ti, level_col=li, date_col=di, mode=mode)
