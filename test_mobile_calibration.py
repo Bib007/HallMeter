@@ -6,12 +6,13 @@ from unittest.mock import Mock
 from multipoint import LevelRecorder, read_csv_bytes, suggest_columns, MAX_SECONDS
 from mobile_calibration import MobileCalibration
 from Main import create_app
+from test_player import TestPlayer
 from test_multipoint import synthetic
 
 class MobileCalibrationTests(unittest.TestCase):
     def setUp(self):
         self.main=SimpleNamespace(session_secret="test-only-secret", language="da",
-            admin_pin="ADMINTEST",web_pin="VIEWERTEST",connected=True,
+            admin_pin="ADMINTEST",web_pin="VIEWERTEST",player_pin="PLAYERTEST",connected=True,test_player=TestPlayer(),
             current_device_index=1,current_device_name="Test input",stream_rate=48000,
             recorder=LevelRecorder(),bridge=SimpleNamespace(calibration_requested=Mock()))
         self.main.mobile_calibration=MobileCalibration(self.main)
@@ -21,8 +22,10 @@ class MobileCalibrationTests(unittest.TestCase):
     def login(self,role):
         response=self.client.post("/api/login",json={"pin":self.main.admin_pin if role=="admin" else self.main.web_pin})
         self.assertEqual(response.status_code,200)
+    def revision(self):
+        return dict(self.headers, **{"X-Calibration-Revision":self.main.mobile_calibration.revision})
     def post(self,action,data=None):
-        return self.client.post("/api/multipoint/"+action,json=data or {},headers=self.headers)
+        return self.client.post("/api/multipoint/"+action,json=data or {},headers=self.revision())
     def recording(self):
         self.login("admin")
         self.assertEqual(self.post("start").status_code,200)
@@ -32,7 +35,7 @@ class MobileCalibrationTests(unittest.TestCase):
         csv="Timestamp;Sound level (dB)\n"+"".join(f"{t};{v}\n" for t,v in phone)
         return csv.encode()
     def upload(self,raw):
-        return self.client.post("/api/multipoint/upload",data={"file":(io.BytesIO(raw),"phone.csv")},headers=self.headers)
+        return self.client.post("/api/multipoint/upload",data={"file":(io.BytesIO(raw),"phone.csv"),"replace":"yes"},headers=self.revision())
     def test_permissions(self):
         self.assertEqual(self.client.get("/api/multipoint/state").status_code,401)
         self.login("viewer")
@@ -85,6 +88,31 @@ class MobileCalibrationTests(unittest.TestCase):
         self.main.current_device_index=2
         self.assertEqual(self.client.get("/api/multipoint/state").status_code,400)
         self.assertFalse(self.main.recorder.active)
+    def test_cross_device_shared_session_and_conflict(self):
+        raw=self.recording()
+        other=self.app.test_client()
+        self.assertEqual(other.post("/api/login",json={"pin":"ADMINTEST"}).status_code,200)
+        stale=self.revision()
+        uploaded=other.post("/api/multipoint/upload",data={"file":(io.BytesIO(raw),"phone.csv")},headers=stale)
+        self.assertEqual(uploaded.status_code,200)
+        self.assertEqual(self.client.get("/api/multipoint/state").json["file_name"],"phone.csv")
+        self.assertEqual(self.client.post("/api/multipoint/start",json={"replace":True},headers=stale).status_code,409)
+        self.assertEqual(self.post("start").status_code,409)
+        fit=self.post("analyze",{"time_col":0,"level_col":1,"date_col":-1,"mode":"seconds","offset":None})
+        self.assertEqual(fit.status_code,200)
+        shared=other.get("/api/multipoint/state").json
+        self.assertEqual(shared["result"]["token"],fit.json["token"])
+        self.assertEqual(other.post("/api/multipoint/apply",json={"token":fit.json["token"]},headers=self.revision()).status_code,200)
+        self.assertTrue(self.client.get("/api/multipoint/state").json["applied"])
+
+    def test_player_permissions(self):
+        self.assertEqual(self.client.post("/api/login",json={"pin":"PLAYERTEST"}).json["role"],"player")
+        self.assertEqual(self.client.get("/player").status_code,200)
+        self.assertEqual(self.client.get("/player/control").status_code,403)
+        self.assertEqual(self.client.get("/api/multipoint/state").status_code,403)
+        self.assertEqual(self.client.post("/api/player/arm",json={"tab":"abcdefgh"},headers=self.headers).status_code,200)
+        self.assertEqual(self.client.post("/api/player/command",json={"action":"manual","value":30},headers=self.headers).status_code,403)
+
     def test_csv_preamble(self):
         headers,rows=read_csv_bytes(b"Report title\nDevice,Phone\nTime;SPL (dB);Max\n"+"".join(f"{i};60,2;70\n" for i in range(40)).encode())
         self.assertEqual(headers,["Time","SPL (dB)","Max"])

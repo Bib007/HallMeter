@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 import statistics
 import threading
 import time
@@ -28,6 +29,7 @@ class LevelRecorder:
         self.bucket = None
         self.energy = self.duration = 0.0
         self.bad = False
+        self.rejected = 0
 
     def start(self):
         with self.lock:
@@ -35,6 +37,7 @@ class LevelRecorder:
             self.finished_elapsed = 0
             self.epoch = time.time()
             self.rows = []
+            self.rejected = 0
             self.bucket = None
             self.energy = self.duration = 0.0
             self.bad = False
@@ -43,8 +46,10 @@ class LevelRecorder:
     def _flush(self):
         if self.bucket is not None and self.duration >= 0.4:
             level = 10 * math.log10(max(self.energy / self.duration, 1e-18))
-            if not self.bad and -65 <= level <= -1:
+            if not self.bad and -85 <= level <= 0:
                 self.rows.append((self.epoch + self.bucket + 0.5, level))
+            else:
+                self.rejected += 1
         self.energy = self.duration = 0.0
         self.bad = False
 
@@ -143,7 +148,8 @@ def read_csv_bytes(raw):
 
 
 def number(value):
-    return float(value.strip().replace(",", "."))
+    cleaned = re.sub(r"\s*(?:dB(?:\s*\([ACZ]\)|[ACZ])?)\s*$", "", value.strip(), flags=re.I)
+    return float(cleaned.replace(",", "."))
 
 
 def timestamp(value, mode):
@@ -158,7 +164,7 @@ def timestamp(value, mode):
             return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
         except ValueError:
             for fmt in ("%d/%m/%Y %H:%M:%S", "%d.%m.%Y %H:%M:%S", "%Y/%m/%d %H:%M:%S",
-                        "%d-%m-%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p"):
+                        "%d-%m-%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p", "%d/%m/%Y %H:%M:%S.%f", "%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S.%f %p"):
                 try:
                     return datetime.strptime(value, fmt).timestamp()
                 except ValueError:
@@ -198,13 +204,13 @@ def phone_series(rows, time_col, level_col, mode, date_col=-1):
             result.append((t, y))
         except (ValueError, IndexError, OverflowError, OSError):
             continue
-    if len(result) < 30:
+    if len(result) < 12:
         raise ValueError("TOO_FEW_ROWS")
     return sorted(result)
 
 
 def per_second(rows):
-    if len(rows) < 30:
+    if len(rows) < 12:
         raise ValueError("TOO_FEW_ROWS")
     origin = min(t for t, _ in rows)
     buckets = {}
@@ -237,7 +243,17 @@ def fit_calibration(pc_rows, phone_rows, offset=None):
     """
     pc = per_second(pc_rows)
     phone = per_second(phone_rows)
-    required = max(30, math.ceil(min(len(pc), len(phone)) * 0.55))
+    if len(pc) < 20:
+        raise ValueError("PC_TOO_FEW")
+    if len(phone) < 12:
+        raise ValueError("PHONE_TOO_FEW")
+    # Sparse exports (e.g. one reading every 5 s) are matched to actual PC
+    # seconds. Never interpolate artificial phone samples.
+    gaps = np.diff(sorted(phone))
+    cadence = float(np.median(gaps)) if len(gaps) else 1
+    if cadence > 10:
+        raise ValueError("PHONE_INTERVAL")
+    required = max(12, math.ceil(min(len(pc), len(phone)) * 0.50))
     candidates = []
     offsets = range(-120, 121) if offset is None else [int(offset)]
     for lag in offsets:
@@ -260,18 +276,21 @@ def fit_calibration(pc_rows, phone_rows, offset=None):
     ambiguous = offset is None and any(
         abs(c[1] - lag) >= 5 and c[0] >= score - 0.025 for c in candidates[1:]
     )
-    stable = [t for t in times if _stable(pc, t) and _stable(phone, t+lag)]
-    if len(stable) < 25:
+    def pc_stable(t):
+        nearby = [pc[k] for k in range(t-1,t+2) if k in pc]
+        return len(nearby)>=2 and max(nearby)-min(nearby)<=3.5
+    stable = [t for t in times if pc_stable(t)]
+    if len(stable) < 10:
         raise ValueError("TOO_FEW_STABLE")
     x = np.asarray([pc[t] for t in stable])
     y = np.asarray([phone[t+lag] for t in stable])
-    if np.ptp(x) < 10 or np.ptp(y) < 8:
+    if np.ptp(x) < 8 or np.ptp(y) < 6:
         raise ValueError("LEVEL_SPAN")
     # Give each 3 dB input band equal weight instead of over-weighting a long plateau.
-    bins = np.floor(x / 3).astype(int)
+    bins = np.floor(x / 2.5).astype(int)
     points = [(float(np.median(x[bins == b])), float(np.median(y[bins == b])))
-              for b in np.unique(bins) if np.count_nonzero(bins == b) >= 3]
-    if len(points) < 4:
+              for b in np.unique(bins) if np.count_nonzero(bins == b) >= 2]
+    if len(points) < 3:
         raise ValueError("LEVEL_COUNT")
     bx, by = np.asarray(points).T
     slope, intercept = np.polyfit(bx, by, 1)
@@ -280,7 +299,7 @@ def fit_calibration(pc_rows, phone_rows, offset=None):
     center = np.median(residual)
     mad = np.median(np.abs(residual - center))
     keep = np.abs(residual - center) <= max(2.5, 3 * 1.4826 * mad)
-    if keep.sum() >= 4 and np.ptp(bx[keep]) >= 10:
+    if keep.sum() >= 3 and np.ptp(bx[keep]) >= 8:
         slope, intercept = np.polyfit(bx[keep], by[keep], 1)
     if not 0.35 <= slope <= 3:
         raise ValueError("BAD_SLOPE")
@@ -301,7 +320,7 @@ def fit_calibration(pc_rows, phone_rows, offset=None):
         "calibration": cal, "lag": lag, "ambiguous": ambiguous, "acceptable": acceptable,
         "correlation": fit_corr, "sync_correlation": corr, "mae": mae, "p90": p90,
         "stable_count": len(stable), "matched_count": len(times), "bands": len(points),
-        "span": high-low,
+        "span": high-low, "pc_count": len(pc), "phone_count": len(phone), "cadence": cadence,
         "preview": [(t, float(phone[t+lag]), float(slope*pc[t]+intercept)) for t in times],
     }
 

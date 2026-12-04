@@ -43,7 +43,7 @@ Vælg **Sprog / Language** i menuen eller systembakken og genstart programmet. W
 ## Funktioner
 
 - Vejledende 0–100-skala eller cirka-dB efter kalibrering.
-- Eksperimentel flerpunktkalibrering via CSV: op til ti minutter, mobilstyring, direkte CSV-upload, synkroniserede måleserier og sammenligningsgraf.
+- Flerpunktkalibrering via CSV: fælles PC/mobilsession, direkte upload, sammenligningsgraf og fjernstyret teststøj (v0.4.0-kandidat).
 - Livegraf med 2, 5 eller 10 minutters historik.
 - Mobilvisning, administratoradgang og login, der kan huskes i 30 dage.
 - Skjult opstart, autostart og mulighed for at frigive måleren efter kalibrering.

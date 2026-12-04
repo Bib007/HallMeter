@@ -4,6 +4,8 @@ import re
 from pathlib import Path
 
 EN = {
+  "Bruger-PIN viser måleren. Admin-PIN styrer kalibrering. Afspiller-PIN åbner teststøj.": "Viewer PIN shows the meter. Admin PIN controls calibration. Player PIN opens test noise.",
+  "Bruger-, admin- eller afspiller-PIN": "Viewer, admin or player PIN",
   "Flerpunktkalibrering": "Multipoint calibration",
   "Optag i op til 10 minutter, upload telefonens CSV og sammenlign niveauerne direkte fra mobilen.": "Record for up to 10 minutes, upload the phone CSV and compare levels directly from your phone.",
   "Åbn kalibreringsstudiet": "Open calibration studio",

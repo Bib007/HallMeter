@@ -34,6 +34,7 @@ from localization import read_language, translate, web_page
 from multipoint import LevelRecorder
 from multipoint_dialog import MultipointDialog
 from mobile_calibration import MobileCalibration, register_mobile_calibration
+from test_player import TestPlayer, register_player
 
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "settings.json"
@@ -89,10 +90,10 @@ legend{padding:0 5px;color:#d3e7f5;font-weight:700}.sample{font-size:.81rem;colo
 </style></head><body>
 <h1><img src="/logo.svg" alt="">HallMeter</h1><p>Vejledende lydniveau · ikke en rigtig dB-måler</p>
 <div class="card" id="login"><h2>Adgang til lydmåleren</h2>
-<p>Bruger-PIN viser kun måleren. Admin-PIN giver kalibrering og kan frigive visningen.</p>
+<p>Bruger-PIN viser måleren. Admin-PIN styrer kalibrering. Afspiller-PIN åbner teststøj.</p>
 <form id="login-form" autocomplete="on">
 <input type="text" name="username" autocomplete="username" value="HallMeter" style="position:absolute;left:-9999px" tabindex="-1">
-<div class="row"><input id="pin" name="password" type="password" inputmode="text" placeholder="Bruger- eller admin-PIN" autocomplete="current-password" required><button type="submit">Log ind</button></div>
+<div class="row"><input id="pin" name="password" type="password" inputmode="text" placeholder="Bruger-, admin- eller afspiller-PIN" autocomplete="current-password" required><button type="submit">Log ind</button></div>
 <label class="remember"><input type="checkbox" id="remember" checked> Husk denne mobil i 30 dage</label>
 </form><p id="login-error"></p></div>
 <div id="panel">
@@ -140,7 +141,7 @@ let publicView=false;let captured={low:null,high:null};let shownCalStamp=null;le
 let graphState={lower:46,upper:82,markers:[]};
 async function api(url,data){let options=data===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Requested-With':'AudioMeter'},body:JSON.stringify(data)};
  let r=await fetch(url,options);if(r.status===401){authorized=false;$('panel').style.display='none';$('login').style.display='block';throw Error('Log ind igen')};let j=await r.json();if(!r.ok)throw Error(j.error||'Fejl');return j}
-async function login(){try{let result=await api('/api/login',{pin:$('pin').value,remember:$('remember').checked});authorized=true;role=result.role;
+async function login(){try{let result=await api('/api/login',{pin:$('pin').value,remember:$('remember').checked});authorized=true;role=result.role;if(role==='player'){location.href='/player';return}
  $('login').style.display='none';$('panel').style.display='block';$('pin').value='';$('login-error').textContent='';await refresh();await refreshHistory();
  }catch(e){$('login-error').textContent=e.message}}
 async function logout(){try{await api('/api/logout',{})}catch(e){} location.reload()}
@@ -266,7 +267,7 @@ async function saveLimits(){try{await api('/api/limits',{lower:Number($('lower')
 async function addMarker(){try{await api('/api/marker/add',{level:Number($('marklevel').value),name:$('markname').value});$('marklevel').value='';$('markname').value='';refresh()}catch(e){alert(e.message)}}
 setInterval(refresh,700);
 $('login-form').addEventListener('submit',e=>{e.preventDefault();login()});
-api('/api/state').then(s=>{authorized=true;role=s.role;$('login').style.display='none';$('panel').style.display='block';refresh();refreshHistory()}).catch(()=>{});
+api('/api/state').then(s=>{authorized=true;role=s.role;if(role==='player'){location.href='/player';return}$('login').style.display='none';$('panel').style.display='block';refresh();refreshHistory()}).catch(()=>{});
 </script></body></html>"""
 
 
@@ -368,13 +369,15 @@ def create_app(main):
         if request.path in ("/", "/api/login", "/favicon.ico", "/logo.svg", "/logo.png"):
             return None
         role = session.get("role")
-        if role not in ("admin", "viewer"):
+        if role not in ("admin", "viewer", "player"):
             return jsonify(error="Web-PIN kræves"), 401
+        if role=="player" and not (request.path=="/player" or request.path.startswith("/api/player/") or request.path=="/api/logout" or request.path=="/api/state"):
+            return jsonify(error="Kun administrator må ændre indstillinger"),403
         if request.method == "POST":
             correct_body = request.mimetype == "multipart/form-data" if upload else request.is_json
             if request.headers.get("X-Requested-With") != "AudioMeter" or not correct_body:
                 return jsonify(error="Ugyldig forespørgsel"), 400
-            if role != "admin" and request.path != "/api/logout":
+            if role != "admin" and request.path != "/api/logout" and not (role=="player" and request.path.startswith("/api/player/")):
                 return jsonify(error="Kun administrator må ændre indstillinger"), 403
         return None
 
@@ -412,6 +415,8 @@ def create_app(main):
         pin = str(data.get("pin", ""))
         if hmac.compare_digest(pin, main.admin_pin):
             role = "admin"
+        elif hmac.compare_digest(pin, getattr(main,"player_pin","__disabled__")) and hasattr(main,"player_pin"):
+            role = "player"
         elif hmac.compare_digest(pin, main.web_pin):
             role = "viewer"
         else:
@@ -420,6 +425,7 @@ def create_app(main):
             return jsonify(error="Forkert PIN"), 403
         session.clear()
         session["role"] = role
+        if role=="player":session["player_id"]=secrets.token_hex(16)
         session.permanent = bool(data.get("remember", True))
         with attempts_lock:
             attempts.pop(who, None)
@@ -433,6 +439,7 @@ def create_app(main):
     @app.route("/api/state")
     def state():
         role = session.get("role")
+        if role=="player":return jsonify(ready=False,role=role,public_view=False)
         ready = bool(main.public_view or role == "admin")
         if not ready:
             return jsonify(ready=False, role=role, public_view=False)
@@ -529,6 +536,7 @@ def create_app(main):
         return jsonify(ok=True)
 
     register_mobile_calibration(app, main)
+    register_player(app,main)
     @app.errorhandler(413)
     def too_large(error):
         return jsonify(error="CSV_TOO_LARGE"), 413
@@ -643,7 +651,7 @@ class SettingsDialog(QDialog):
         btnrow=QHBoxLayout();add=QPushButton(tr("Tilføj markør"));rem=QPushButton(tr("Slet markeret"))
         add.clicked.connect(self.add_row);rem.clicked.connect(self.remove_row)
         btnrow.addWidget(add);btnrow.addWidget(rem);layout.addLayout(btnrow)
-        pinlabel=QLabel(f'<b>{tr("Webpanel:")}</b> http://{local_ip()}:5000  <b>{tr("Bruger-PIN:")}</b> {main.web_pin}  <b>Admin-PIN:</b> {main.admin_pin}')
+        pinlabel=QLabel(f'<b>{tr("Webpanel:")}</b> http://{local_ip()}:5000  <b>{tr("Bruger-PIN:")}</b> {main.web_pin}  <b>Admin-PIN:</b> {main.admin_pin}<br><b>{"Player PIN" if LANGUAGE=="en" else "Afspiller-PIN"}:</b> {main.player_pin}')
         pinlabel.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pinlabel.setWordWrap(True);layout.addWidget(pinlabel)
         layout.addWidget(QLabel(tr("Administrator kan kalibrere på mobilen og frigive visning. Bruger-PIN kan kun se måleren.")))
@@ -728,12 +736,14 @@ class MainWindow(QWidget):
         self.processor=LevelProcessor()
         self.recorder=LevelRecorder()
         self.mobile_calibration=MobileCalibration(self)
+        self.test_player=TestPlayer()
         self.history=LevelHistory(max_points=605)
         self.lower_limit=46;self.upper_limit=82
         self.markers=normalize_markers([[60,tr("Podium")],[50,tr("Svar fra salen")]])
         self.current_device_index=None;self.current_device_name=""
         self.web_pin=secrets.token_hex(3).upper()
         self.admin_pin=secrets.token_hex(5).upper()
+        self.player_pin=secrets.token_hex(4).upper()
         self.session_secret=secrets.token_hex(32)
         self.public_view=False  # frigives manuelt HVER gang programmet startes
         self.calibration_samples=deque(maxlen=150)
@@ -934,13 +944,8 @@ class MainWindow(QWidget):
         QMessageBox.information(self, "HallMeter", translate("Sprog gemt. Genstart HallMeter for at anvende det.", language))
 
     def open_multipoint(self):
-        if not self.mobile_calibration.begin_desktop():
-            QMessageBox.information(self,"HallMeter","Stop først målingen på mobilen." if LANGUAGE=="da" else "Stop the mobile recording first.")
-            return
-        try:
-            MultipointDialog(self, app_icon(), LANGUAGE).exec()
-        finally:
-            self.mobile_calibration.end_desktop()
+        # Both PC and phone use the same local server session. No competing native recorder.
+        QDesktopServices.openUrl(QUrl("http://127.0.0.1:5000/?lang="+LANGUAGE))
 
     def open_settings(self):
         SettingsDialog(self).exec()
@@ -964,6 +969,7 @@ class MainWindow(QWidget):
 
     def start_audio_stream(self):
         self.mobile_calibration.invalidate()
+        with self.test_player.lock:self.test_player.stop()
         if self.stream is not None:
             try:self.stream.stop();self.stream.close()
             except Exception:pass
@@ -1035,6 +1041,7 @@ class MainWindow(QWidget):
 
     def receive_audio_error(self,message):
         self.mobile_calibration.invalidate()
+        with self.test_player.lock:self.test_player.stop()
         self.audio_error_text=message
         self.connected=False;self.meter.connected=False
         self.input_label.setText(tr("FEJL: {error}").format(error=tr(message)))
@@ -1079,6 +1086,8 @@ class MainWindow(QWidget):
                 if len(pin)>=6:self.web_pin=pin
                 apin=str(data.get("admin_pin") or "")
                 if len(apin)>=8:self.admin_pin=apin
+                ppin=str(data.get("player_pin") or "")
+                if len(ppin)>=8:self.player_pin=ppin
                 secret=str(data.get("session_secret") or "")
                 if len(secret)>=32:self.session_secret=secret
                 if data.get("two_point_calibration"):
@@ -1094,7 +1103,7 @@ class MainWindow(QWidget):
         data={"green_limit":self.lower_limit,"yellow_limit":self.upper_limit,
               "gain_factor":self.processor.gain,"device_index":self.current_device_index,
               "device_name":self.current_device_name,"markers":self.markers,"web_pin":self.web_pin,
-              "admin_pin":self.admin_pin,"session_secret":self.session_secret,
+              "admin_pin":self.admin_pin,"player_pin":self.player_pin,"session_secret":self.session_secret,
               "two_point_calibration":self.processor.calibration,"window_width":self.width(),"language":self.language}
         try:
             SETTINGS_FILE.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
